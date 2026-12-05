@@ -2217,6 +2217,7 @@ function teiknStrukturfasit() {
   });
   const avvik = r.strukturar.filter((st) => st.stemmer === false);
   const fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar);
+  const ugyldige = vindexUgyldigeStrukturar(r.strukturar);
 
   boks.innerHTML = `
     <p class="hint mt-2"><strong>${tal(r.strukturar.length)}
@@ -2266,7 +2267,13 @@ function teiknStrukturfasit() {
           : st.stemmer === true ? ' <span class="tag tag-good">stemmer</span>' : ""}</p>
     `).join("")}`;
 
-  $("#st_lagre").disabled = !r.strukturar.length;
+  if (ugyldige.length) {
+    boks.innerHTML = `<div class="notice notice-warn mt-2"><strong>${ugyldige.length}
+      ${ugyldige.length === 1 ? "struktur har" : "strukturer har"} et artikkelnummer som ikke går an:</strong>
+      <code>${vindexT(ugyldige.map((st) => st.artnr).join(", "))}</code>. Innlegging er stoppet til
+      utskriften er lest riktig. Lim inn på nytt, eller si fra.</div>` + boks.innerHTML;
+  }
+  $("#st_lagre").disabled = !r.strukturar.length || ugyldige.length > 0;
   $("#st_lagre").textContent = `Legg inn ${r.strukturar.length} ${
     r.strukturar.length === 1 ? "struktur" : "strukturer"}${
     fjern.slettes.length ? ` og slett ${fjern.slettes.length} varekort` : ""}`;
@@ -2275,6 +2282,7 @@ function teiknStrukturfasit() {
 async function kjorStrukturimport() {
   const r = strukturfasit;
   if (!r || !r.strukturar.length) return;
+  if (vindexUgyldigeStrukturar(r.strukturar).length) return;
   const knapp = $("#st_lagre");
   knapp.disabled = true;
   // Rekna før innlegginga: i demoen endrar den lista som vindexStrukturFjernes leser.

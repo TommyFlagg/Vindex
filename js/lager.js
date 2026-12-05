@@ -767,6 +767,14 @@ function vindexStrukturFjernes(varer, nye) {
 }
 
 /**
+ * Strukturer med eit artikkelnummer som ikkje kan vere eit varekort-ID. Firestore
+ * tek ikkje imot «.» eller «..» som dokument-ID, så dei må stoppe innlegginga.
+ */
+function vindexUgyldigeStrukturar(strukturar) {
+  return strukturar.filter((st) => !/^[0-9A-Za-zÆØÅæøå][0-9A-Za-zÆØÅæøå\-]*$/.test(String(st.artnr)));
+}
+
+/**
  * Kostpris per stk. Ein strukturvare har ingen eigen kostpris: han er summen
  * av delane slik dei kostar no.
  */
@@ -1355,7 +1363,8 @@ function vindexStrukturrader(tekst) {
   };
 
   linjer.forEach((raa, i) => {
-    const linje = raa.replace(/ /g, " ");
+    // Mellomrom og tabulatorar frå PDF-kopiering blir eitt mellomrom, så mønstera treff.
+    const linje = raa.replace(/\s+/g, " ").trim();
     if (!linje.trim()) return;
 
     const hovud = linje.match(VINDEX_STRUKTUR_HOVUD);
@@ -1386,6 +1395,8 @@ function vindexStrukturrader(tekst) {
     // («Lønnskostnad»), «INGEN Ikke valgt», og parentesane rundt understrukturar.
     // Ingen av dei er data, så dei blir ikkje meldt som hoppa over.
     if (!/^[0-9]/.test(bitar[0])) return;
+    // Datoen i sidefoten («04.12.2026 14:20 Side 1 av 689») er ikkje ein artikkel.
+    if (/^\d{2}\.\d{2}\.\d{4}$/.test(bitar[0])) return;
     // «4503, Stakitt …» er ei oppramsing i «Brukes av art.nr.», og «1 stk.
     // Strukturen understrukturer» er ei forklaring. Ingen av dei er komponentar.
     if (bitar[0].endsWith(",") || /Strukturen\s+understrukturer/.test(linje)) return;

@@ -4,8 +4,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const kjelde = fs.readFileSync("js/lager.js", "utf8").replace(/^export /gm, "");
-const { fjernes, erStruktur } = vm.runInNewContext(
-  kjelde + ";({ fjernes: vindexStrukturFjernes, erStruktur: vindexErStrukturvare })",
+const { fjernes, erStruktur, lesStruktur, ugyldige } = vm.runInNewContext(
+  kjelde + ";({ fjernes: vindexStrukturFjernes, erStruktur: vindexErStrukturvare, lesStruktur: vindexStrukturrader, ugyldige: vindexUgyldigeStrukturar })",
   { console }
 );
 
@@ -58,6 +58,31 @@ console.log("ERSTATT-SJEKK AV FLAGG");
   p("flagg alene gjer ein struktur", erStruktur({ strukturvare: true }), true);
   p("stykkliste alene gjer ein struktur", erStruktur({ bestarAv: [{ artnr: "1", antall: 1 }] }), true);
   p("ingen av delane gjer det ikkje", erStruktur({}), false);
+}
+
+console.log("SIDEFOT FRÅ PDF-KOPIERING");
+{
+  // Sidefoten må ikkje bli ei komponentlinje, uansett kva mellomrom PDF-en gir.
+  for (const [namn, foot] of [
+    ["vanleg", "04.12.2026 14:20 Side 1 av 689"],
+    ["tabulator", "04.12.2026\t14:20\tSide 1 av\t689"],
+    ["dobbel mellomrom", "04.12.2026  14:20  Side 1 av  689"],
+    ["NBSP", "04.12.2026 14:20 Side 1 av 689"],
+  ]) {
+    const r = lesStruktur(`Strukturnr: 3149, Robotklipperhus\n3030 Arbeidskost Pris per minutt 180.0000 8.3000 1494.0000\n${foot}\n`);
+    p(`${namn}: sidefoten blir ikkje del`, r.strukturar[0].delar.map((d) => d.artnr), ["3030"]);
+  }
+  const hovud = lesStruktur("Strukturnr:\t3149,\tRobotklipperhus\n3030 Arbeidskost 180.0000 8.3000 1494.0000\n");
+  p("overskrift med tabulator gir rett artnr", hovud.strukturar[0].artnr, "3149");
+}
+
+console.log("UGYLDIGE ARTIKKELNUMMER");
+{
+  p("«.» er ugyldig", ugyldige([{ artnr: "." }]).length, 1);
+  p("«..» er ugyldig", ugyldige([{ artnr: ".." }]).length, 1);
+  p("tom er ugyldig", ugyldige([{ artnr: "" }]).length, 1);
+  p("3149 er gyldig", ugyldige([{ artnr: "3149" }]).length, 0);
+  p("A27 er gyldig", ugyldige([{ artnr: "A27" }]).length, 0);
 }
 
 console.log(`\n${ok} testar OK` + (feil ? `, ${feil} FEILA` : ", ingen feil"));
