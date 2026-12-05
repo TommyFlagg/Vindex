@@ -752,6 +752,21 @@ function vindexErStrukturvare(v) {
 }
 
 /**
+ * Strukturene som ikkje står i lista som skal inn no, og dermed skal slettast som
+ * varekort. Ein artikkel som er del i ein av dei nye strukturene, blir ståande i
+ * `beholdes`: stykklista til den nye strukturen treng han.
+ */
+function vindexStrukturFjernes(varer, nye) {
+  const nyeSett = new Set(nye.map((st) => String(st.artnr)));
+  const delar = new Set(nye.flatMap((st) => st.delar.map((d) => String(d.artnr))));
+  const bort = varer.filter((v) => vindexErStrukturvare(v) && !nyeSett.has(String(v.artnr)));
+  return {
+    slettes: bort.filter((v) => !delar.has(String(v.artnr))).map((v) => String(v.artnr)),
+    beholdes: bort.filter((v) => delar.has(String(v.artnr))).map((v) => String(v.artnr)),
+  };
+}
+
+/**
  * Kostpris per stk. Ein strukturvare har ingen eigen kostpris: han er summen
  * av delane slik dei kostar no.
  */

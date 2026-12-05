@@ -2216,6 +2216,7 @@ function teiknStrukturfasit() {
     st.delar.forEach((d) => { if (!finst(d.artnr)) ukjende.add(d.artnr); });
   });
   const avvik = r.strukturar.filter((st) => st.stemmer === false);
+  const fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar);
 
   boks.innerHTML = `
     <p class="hint mt-2"><strong>${tal(r.strukturar.length)}
@@ -2233,6 +2234,16 @@ function teiknStrukturfasit() {
            registeret:</strong> ${vindexT([...ukjende].slice(0, 15).join(", "))}${
              ukjende.size > 15 ? " …" : ""}. Stykklisten lagres likevel, men de delene teller ikke
            med i kostprisen før varekortet er på plass.</div>`
+      : ""}
+    ${fjern.slettes.length
+      ? `<div class="notice notice-warn mt-1"><strong>${fjern.slettes.length} varekort slettes</strong>
+           fordi de er strukturer i dag, men ikke står i lista:
+           <code>${vindexT(fjern.slettes.slice(0, 30).join(", "))}</code>${
+             fjern.slettes.length > 30 ? " …" : ""}. Sletting kan ikke angres.</div>`
+      : ""}
+    ${fjern.beholdes.length
+      ? `<div class="notice notice-warn mt-1">${fjern.beholdes.length} av disse blir stående, fordi de
+           er del av en av de nye strukturene: <code>${vindexT(fjern.beholdes.join(", "))}</code>.</div>`
       : ""}
     ${r.strukturar.map((st) => `
       <h3 class="mt-2">${vindexT(st.artnr)} · ${vindexT(st.benevning)}
@@ -2257,7 +2268,8 @@ function teiknStrukturfasit() {
 
   $("#st_lagre").disabled = !r.strukturar.length;
   $("#st_lagre").textContent = `Legg inn ${r.strukturar.length} ${
-    r.strukturar.length === 1 ? "struktur" : "strukturer"}`;
+    r.strukturar.length === 1 ? "struktur" : "strukturer"}${
+    fjern.slettes.length ? ` og slett ${fjern.slettes.length} varekort` : ""}`;
 }
 
 async function kjorStrukturimport() {
@@ -2265,6 +2277,8 @@ async function kjorStrukturimport() {
   if (!r || !r.strukturar.length) return;
   const knapp = $("#st_lagre");
   knapp.disabled = true;
+  // Rekna før innlegginga: i demoen endrar den lista som vindexStrukturFjernes leser.
+  const fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar);
 
   let inn = 0, feila = 0, sisteFeil = "";
   for (const st of r.strukturar) {
@@ -2287,13 +2301,39 @@ async function kjorStrukturimport() {
     }
   }
 
+  // Slettinga kjem etter innlegginga, og berre når alt gjekk inn. Feilar ho halvvegs,
+  // står det ingen halv struktur att, og ei ny innliming gjer det som mangla.
+  let sletta = 0;
+  if (!feila && fjern.slettes.length) {
+    try {
+      if (VINDEX_DEMOMODUS) {
+        lagerdata.varer = lagerdata.varer.filter((v) => !fjern.slettes.includes(String(v.artnr)));
+      } else {
+        for (let i = 0; i < fjern.slettes.length; i += 400) {
+          const batch = fb.writeBatch(fb.db);
+          fjern.slettes.slice(i, i + 400).forEach((artnr) => batch.delete(fb.vareDoc(artnr)));
+          await batch.commit();
+        }
+      }
+      sletta = fjern.slettes.length;
+    } catch (e) {
+      feila++;
+      sisteFeil = "sletting av varekort: " + (e && e.message ? e.message : String(e));
+    }
+  }
+
   if (!VINDEX_DEMOMODUS) await lastLager();
   strukturtekst = "";
   strukturfasit = null;
   lukkModal();
   teiknLagerside();
-  if (feila) melding(`La inn ${inn}. ${feila} feilet — siste feil: ${sisteFeil}`, "warn");
-  else melding(`La inn stykklisten på ${inn} ${inn === 1 ? "struktur" : "strukturer"}.`);
+  if (feila) {
+    const ingenSletting = fjern.slettes.length && !sletta ? " Ingen varekort er slettet; kjør innlimingen på nytt." : "";
+    melding(`La inn ${inn}. ${feila} feilet — siste feil: ${sisteFeil}.${ingenSletting}`, "warn");
+  } else {
+    melding(`La inn stykklisten på ${inn} ${inn === 1 ? "struktur" : "strukturer"}${
+      sletta ? `, og slettet ${sletta} varekort som ikke står i lista` : ""}.`);
+  }
 }
 
 // -- Lokasjonar ---------------------------------------------------------------
