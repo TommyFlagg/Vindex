@@ -518,9 +518,15 @@ function vindexPlanLokasjonsimport(varer, rader, poster) {
 // finst.
 // ===========================================================================
 
-/** Summen fram til no, som rørsler saldofunksjonane kan lese rett av. */
+/**
+ * Summen fram til no, som rørsler saldo- og reservasjonsfunksjonane kan lese rett av.
+ *
+ * Reservasjonane er med som netto per artikkel. Ein frigjeving er ein motpost, så det
+ * som står open etter ei frigjeving er det som er att av reservasjonane.
+ */
 function vindexSnapshotPostar(snapshot) {
   const s = (snapshot || {}).saldo || {};
+  const r = (snapshot || {}).reservert || {};
   const tid = (snapshot || {}).tid || "";
   const ut = [];
   Object.keys(s).forEach((artnr) => {
@@ -531,24 +537,37 @@ function vindexSnapshotPostar(snapshot) {
       ut.push({ artnr, lokasjon: lok === "_" ? "" : lok, antall, type: "grunnlag", tid });
     });
   });
+  Object.keys(r).forEach((artnr) => {
+    const antall = parseFloat(r[artnr]) || 0;
+    if (!antall) return;
+    // fraGrunnlag: ei summering, ikkje ei hending. Bevegelseslista skal ikkje vise han.
+    ut.push({ artnr, lokasjon: "", antall, type: VINDEX_RESERVERT, tid, fraGrunnlag: true });
+  });
   return ut;
 }
 
 /**
  * Bygg eit nytt saldogrunnlag av alle rørslene.
  *
- * Reservasjonar blir haldne utanfor med vilje. Dei er korte av natur — dei
- * blir frigjevne når ordren er henta — og eit grunnlag som fraus dei inne
- * ville halde på eit beslag som for lengst er oppgjort.
+ * Saldoen og reservasjonane blir haldne kvar for seg. Tidlegare var reservasjonane
+ * utelatne med vilje, men då blei opne reservasjonar borte ved neste sidelasting, og
+ * vindexReservert gav null for dei. Netto reservasjon er det som står open, så det er
+ * dette som må med.
  */
 function vindexByggSnapshot(poster, tid) {
   const saldo = {};
-  (poster || []).filter(vindexFlyttarVarer).forEach((p) => {
+  const reservert = {};
+  (poster || []).forEach((p) => {
     const artnr = String(p.artnr || "");
     if (!artnr) return;
+    const antall = parseFloat(p.antall) || 0;
+    if (!vindexFlyttarVarer(p)) {
+      reservert[artnr] = (reservert[artnr] || 0) + antall;
+      return;
+    }
     const lok = p.lokasjon || "_";
     saldo[artnr] = saldo[artnr] || {};
-    saldo[artnr][lok] = (saldo[artnr][lok] || 0) + (parseFloat(p.antall) || 0);
+    saldo[artnr][lok] = (saldo[artnr][lok] || 0) + antall;
   });
   // Nullrader er støy i eit dokument som skal lesast ved kvar sidelasting.
   Object.keys(saldo).forEach((artnr) => {
@@ -557,7 +576,27 @@ function vindexByggSnapshot(poster, tid) {
     });
     if (!Object.keys(saldo[artnr]).length) delete saldo[artnr];
   });
-  return { tid: tid || new Date().toISOString(), saldo };
+  Object.keys(reservert).forEach((artnr) => {
+    if (!reservert[artnr]) delete reservert[artnr];
+  });
+  return { tid: tid || new Date().toISOString(), saldo, reservert };
+}
+
+/**
+ * Deler skrivingar i batchar som ikkje er større enn `maks`, men som aldri deler ei
+ * eining. Ei eining er det som må skrivast saman, til dømes eit varekort og innkjøpslinja
+ * til det. Blir ho delt, kan ein batch lukke varekortet utan kostprisen.
+ */
+function vindexDelOpp(einingar, maks = 400) {
+  const ut = [];
+  let no = [];
+  einingar.forEach((e) => {
+    if (e.length > maks) throw new Error("vindexDelOpp: ei eining er større enn ein batch");
+    if (no.length + e.length > maks) { ut.push(no); no = []; }
+    no.push(...e);
+  });
+  if (no.length) ut.push(no);
+  return ut;
 }
 
 // ===========================================================================
@@ -752,18 +791,95 @@ function vindexErStrukturvare(v) {
 }
 
 /**
- * Strukturene som ikkje står i lista som skal inn no, og dermed skal slettast som
- * varekort. Ein artikkel som er del i ein av dei nye strukturene, blir ståande i
- * `beholdes`: stykklista til den nye strukturen treng han.
+ * Har varen lager eller lova bort lager? Då kan varekortet ikkje slettast, sjølv om
+ * det ikkje står i strukturlista. Rørsler på andre artiklar tel ikkje.
  */
-function vindexStrukturFjernes(varer, nye) {
+function vindexHarLager(poster, artnr) {
+  return Math.abs(vindexLagersaldo(poster, artnr)) > 1e-9
+    || Math.abs(vindexReservert(poster, artnr)) > 1e-9;
+}
+
+/**
+ * Står det rørsler på varekortet, eller under det, i den delen av stykklista som
+ * vindexOrdrerorsler trekkjer?
+ *
+ * Ein samansett vare som ikkje er lagervare, har ingen beholdning sjølv. Salet trekkjer
+ * delane eit ledd ned, og då kan rørslene ligge på eit mellomledd. Eit mellomledd som
+ * òg er samansett og ikkje lagervare, kan ha rørsler under seg. Ein lagervare står sjølv
+ * for rørslene sine og går ikkje vidare.
+ */
+function vindexRorslerNedover(poster, varer, artnr, sett = []) {
+  const k = String(artnr);
+  if (sett.includes(k)) return false;
+  if (vindexHarLager(poster, k)) return true;
+  const v = (varer || {})[k];
+  if (!v || v.lagervare !== false || !(v.bestarAv || []).length) return false;
+  const vidare = sett.concat([k]);
+  return v.bestarAv.some((d) => vindexRorslerNedover(poster, varer, d.artnr, vidare));
+}
+
+/**
+ * Alt som ligg under ein av `startar`, i stykklista, til alle ledd. Stykklista til ein
+ * vare som står att, peikar på delane sine. Dei kan då ikkje bli sletta.
+ */
+function vindexUnderVern(varer, startar) {
+  const ut = new Set();
+  const stakk = startar.map(String);
+  while (stakk.length) {
+    const a = stakk.pop();
+    if (ut.has(a)) continue;
+    ut.add(a);
+    const v = (varer || {})[a];
+    ((v && v.bestarAv) || []).forEach((d) => stakk.push(String(d.artnr)));
+  }
+  return ut;
+}
+
+/**
+ * Strukturene som ikkje står i lista som skal inn no. Dei blir handterte på fire måtar:
+ *
+ *   beholdes:    er del i ein av dei nye strukturene, eller ligg under ein som blir
+ *                ståande. Stykklista til den treng dei, så dei står som dei gjer.
+ *   bunde:       samansett vare som ikkje er lagervare, og som har rørsler på seg sjølv
+ *                eller under seg. Han står som han er, og stykklista hans står att.
+ *                Elles blir frigjeving og uttak postert på feil artikkel.
+ *   nullstilles: lagervare med lager eller reservasjon. Dei blir ikkje sletta. Dei blir
+ *                tekne ut av strukturlista og står att som vanlege varekort. Kostprisen
+ *                blir sett som fast kostpris (skrevet sum) til det delane kostar no, så
+ *                lagerverdien ikkje fell til null. Kva ei del kostar, står i `kostprisFor`,
+ *                same kjelde som resten av lista.
+ *   slettes:     ingen lager og ikkje del i noko nytt. Dei blir sletta som varekort.
+ *
+ * `poster` er heile lagerjournalen, og `kostprisFor(artnr)` gir kostprisen for ein
+ * enkeltartikkel. Begge må givast inn. Manglar lagerjournalen, ville alle varekort
+ * sett ut som tomme, og då ville lager bli sletta.
+ */
+function vindexStrukturFjernes(varer, nye, poster, kostprisFor) {
+  if (!Array.isArray(poster)) throw new Error("vindexStrukturFjernes: lagerpostane manglar");
+  if (typeof kostprisFor !== "function") throw new Error("vindexStrukturFjernes: kostprisFor manglar");
   const nyeSett = new Set(nye.map((st) => String(st.artnr)));
   const delar = new Set(nye.flatMap((st) => st.delar.map((d) => String(d.artnr))));
+  const kart = {};
+  varer.forEach((v) => (kart[String(v.artnr)] = v));
   const bort = varer.filter((v) => vindexErStrukturvare(v) && !nyeSett.has(String(v.artnr)));
-  return {
-    slettes: bort.filter((v) => !delar.has(String(v.artnr))).map((v) => String(v.artnr)),
-    beholdes: bort.filter((v) => delar.has(String(v.artnr))).map((v) => String(v.artnr)),
-  };
+  // Samansette varer som ikkje er lagervare, og som har rørsler på seg sjølv eller under seg.
+  const bundeSett = new Set(bort
+    .filter((v) => v.lagervare === false && !delar.has(String(v.artnr))
+      && vindexRorslerNedover(poster, kart, v.artnr))
+    .map((v) => String(v.artnr)));
+  // Alt som ligg under ein som står att, må òg stå att.
+  const vern = vindexUnderVern(kart, [...delar, ...bundeSett]);
+  const ut = { slettes: [], beholdes: [], nullstilles: [], bunde: [] };
+  bort.forEach((v) => {
+    const artnr = String(v.artnr);
+    if (bundeSett.has(artnr)) ut.bunde.push(artnr);
+    else if (delar.has(artnr) || vern.has(artnr)) ut.beholdes.push(artnr);
+    else if (vindexHarLager(poster, artnr)) {
+      const kostpris = vindexStrukturKostpris(artnr, kart, kostprisFor).kostpris;
+      ut.nullstilles.push({ artnr, kostpris: Math.round(kostpris * 10000) / 10000 });
+    } else ut.slettes.push(artnr);
+  });
+  return ut;
 }
 
 /**
