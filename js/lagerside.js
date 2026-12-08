@@ -105,6 +105,7 @@ async function skrivSaldogrunnlag() {
 export async function lastLager() {
   if (VINDEX_DEMOMODUS) { demolager(); return; }
   lagerdata.feil = "";
+  lagerdata.kostdataFeil = false;
   lagerdata.heileHistorikken = false;
   try {
     // Saldoen er framleis summen av rørslene. Men rørslene blir aldri færre,
@@ -112,7 +113,9 @@ export async function lastLager() {
     // summen fram til eit tidspunkt, pluss det som har kome etterpå.
     const grunnlag = await fb.getDoc(fb.lagersaldoDoc()).catch(() => null);
     const snapshot = grunnlag && grunnlag.exists() ? grunnlag.data() : null;
-    const sidan = snapshot && snapshot.tid ? snapshot.tid : "";
+    // Eit grunnlag utan reservasjonar er frå før det blei rett. Det blir ikkje brukt:
+    // då les vi alt ein gong, og neste skriving tek med reservasjonane.
+    const sidan = snapshot && snapshot.tid && snapshot.reservert ? snapshot.tid : "";
     const [v, poster] = await Promise.all([
       fb.getDocs(fb.varerCol()),
       fb.getDocs(sidan
@@ -146,6 +149,7 @@ export async function lastLager() {
   } catch (e) {
     lagerdata.arskurs = {};
     lagerdata.valutaLogg = [];
+    lagerdata.kostdataFeil = true;
   }
   // Varsla blir sjekka når hovudkontoret opnar lageret. Dei treng ingen
   // tenar: den som kan bestille er den som er her.
@@ -170,9 +174,11 @@ export async function lastLager() {
     });
     lagerdata.bestillingar = b.docs.map((d) => ({ nr: d.id, ...d.data() }));
   } catch (e) {
-    // Ingen melding: ein lagerbrukar SKAL ikkje få desse.
+    // Ingen melding: ein lagerbrukar SKAL ikkje få desse. Men strukturimporten må vite det,
+    // for ein kostpris rekna utan innkjøpa blir feil, og då blir han frosen.
     lagerdata.innkjop = {};
     lagerdata.bestillingar = [];
+    lagerdata.kostdataFeil = true;
   }
   lagerdata.henta = true;
 }
@@ -1167,7 +1173,7 @@ function teiknBevegelser(el) {
   const alle = lagerdata.poster
     // Saldogrunnlaget er ein sum og ikkje ei hending. Det høyrer ikkje heime i
     // ei liste over kva som har skjedd.
-    .filter((pp) => pp.type !== "grunnlag")
+    .filter((pp) => pp.type !== "grunnlag" && !pp.fraGrunnlag)
     .filter((pp) => !t || String(pp.artnr).toLowerCase().includes(t)
       || String(namn[pp.artnr] || "").toLowerCase().includes(t)
       || String(pp.ref || "").toLowerCase().includes(t))
@@ -1427,7 +1433,9 @@ async function lagreVare(ny, gammal) {
   // Skrevet sum er ein kostpris, så ho må vere eit tal over null. Ein strukturvare
   // får kostprisen frå delane, så der kan ho ikkje setjast.
   if (type === "skrevet" && !(faktor > 0)) { melding("Skriv inn kostprisen for skrevet sum.", "warn"); return; }
-  if (type === "skrevet" && (gammal.bestarAv || gammal.strukturvare)) {
+  // Ikkje `gammal.bestarAv`: ein tom liste er sann i JavaScript, og då blir eit
+  // varekort som er tekne ut av strukturlista feilakta som struktur.
+  if (type === "skrevet" && vindexErStrukturvare(gammal)) {
     melding("En strukturvare får kostprisen fra delene. Skrevet sum kan ikke settes her.", "warn");
     return;
   }
@@ -2228,7 +2236,11 @@ function teiknStrukturfasit() {
     st.delar.forEach((d) => { if (!finst(d.artnr)) ukjende.add(d.artnr); });
   });
   const avvik = r.strukturar.filter((st) => st.stemmer === false);
-  const fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar);
+  const fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar, lagerdata.poster, kostprisFor);
+  // Det som blei vist for sletting. Innlimingen samanliknar med dette, sjå kjorStrukturimport.
+  r.vistSlettes = fjern.slettes.slice();
+  const utanKost = fjern.nullstilles.filter((n) => !(n.kostpris > 0));
+  const blokkert = Boolean(lagerdata.feil || lagerdata.kostdataFeil);
   const ugyldige = vindexUgyldigeStrukturar(r.strukturar);
 
   boks.innerHTML = `
@@ -2254,9 +2266,24 @@ function teiknStrukturfasit() {
            <code>${vindexT(fjern.slettes.slice(0, 30).join(", "))}</code>${
              fjern.slettes.length > 30 ? " …" : ""}. Sletting kan ikke angres.</div>`
       : ""}
+    ${fjern.nullstilles.length
+      ? `<div class="notice notice-warn mt-1"><strong>${fjern.nullstilles.length} varekort har lager</strong>
+           og blir ikke slettet. De er ikke lenger strukturer: stykklisten tas bort, og kostprisen settes
+           til det delene koster i dag (fast kostpris), så lagerverdien ikke faller:
+           <code>${vindexT(fjern.nullstilles.map((n) => n.artnr).join(", "))}</code>.</div>`
+      : ""}
+    ${utanKost.length
+      ? `<div class="notice notice-warn mt-1"><strong>${utanKost.length} av dem får kostpris 0</strong>,
+           fordi delene ikke har innkjøpspris. Sett kostprisen på varekortet etterpå:
+           <code>${vindexT(utanKost.map((n) => n.artnr).join(", "))}</code>.</div>`
+      : ""}
+    ${fjern.bunde.length
+      ? `<div class="notice notice-warn mt-1">${fjern.bunde.length} står igjen som de er, fordi lageret og
+           reservasjonene ligger på delene: <code>${vindexT(fjern.bunde.join(", "))}</code>.</div>`
+      : ""}
     ${fjern.beholdes.length
       ? `<div class="notice notice-warn mt-1">${fjern.beholdes.length} av disse blir stående, fordi de
-           er del av en av de nye strukturene: <code>${vindexT(fjern.beholdes.join(", "))}</code>.</div>`
+           er del av en struktur som blir stående: <code>${vindexT(fjern.beholdes.join(", "))}</code>.</div>`
       : ""}
     ${r.strukturar.map((st) => `
       <h3 class="mt-2">${vindexT(st.artnr)} · ${vindexT(st.benevning)}
@@ -2285,10 +2312,15 @@ function teiknStrukturfasit() {
       <code>${vindexT(ugyldige.map((st) => st.artnr).join(", "))}</code>. Innlegging er stoppet til
       utskriften er lest riktig. Lim inn på nytt, eller si fra.</div>` + boks.innerHTML;
   }
-  $("#st_lagre").disabled = !r.strukturar.length || ugyldige.length > 0;
+  if (blokkert) {
+    boks.innerHTML = `<div class="notice notice-warn mt-2">Varelisten er ikke fullt lastet. Last siden på nytt
+      før du legger inn strukturer, ellers blir kostprisene feil.</div>` + boks.innerHTML;
+  }
+  $("#st_lagre").disabled = !r.strukturar.length || ugyldige.length > 0 || blokkert;
   $("#st_lagre").textContent = `Legg inn ${r.strukturar.length} ${
     r.strukturar.length === 1 ? "struktur" : "strukturer"}${
-    fjern.slettes.length ? ` og slett ${fjern.slettes.length} varekort` : ""}`;
+    fjern.slettes.length ? ` og slett ${fjern.slettes.length} varekort` : ""}${
+    fjern.nullstilles.length ? `, ${fjern.nullstilles.length} blir vanlige varer` : ""}`;
 }
 
 async function kjorStrukturimport() {
@@ -2297,8 +2329,26 @@ async function kjorStrukturimport() {
   if (vindexUgyldigeStrukturar(r.strukturar).length) return;
   const knapp = $("#st_lagre");
   knapp.disabled = true;
-  // Rekna før innlegginga: i demoen endrar den lista som vindexStrukturFjernes leser.
-  const fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar);
+  // Lagerdata kan vere gamle: nokon kan ha ført ei rørsle eller ein reservasjon sidan sida
+  // blei lasta. Då må slettinga reknast på det som står no, og ikkje på det forhåndsvisninga
+  // viste. Vi les på nytt, og stoppar om det dukkar opp sletting som ikkje var vist.
+  if (!VINDEX_DEMOMODUS) await lastLager();
+  if (lagerdata.feil || lagerdata.kostdataFeil) {
+    knapp.disabled = false;
+    melding("Varelisten er ikke fullt lastet. Last siden på nytt før du legger inn strukturer.", "warn");
+    teiknStrukturfasit();
+    return;
+  }
+  // Rekna før innlegginga, så ein kan stoppe før noko er skrive. Rekna på nytt etter, rett
+  // før sletting (sjå under).
+  let fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar, lagerdata.poster, kostprisFor);
+  const nyeSletter = fjern.slettes.filter((a) => !(r.vistSlettes || []).includes(a));
+  if (nyeSletter.length) {
+    knapp.disabled = false;
+    melding(`Lagerdata har endret seg siden lista ble lest inn: ${nyeSletter.length} varekort skulle ikke slettes da du så forhåndsvisningen (${nyeSletter.slice(0, 10).join(", ")}). Se over lista på nytt.`, "warn");
+    teiknStrukturfasit();
+    return;
+  }
 
   let inn = 0, feila = 0, sisteFeil = "";
   for (const st of r.strukturar) {
@@ -2321,24 +2371,66 @@ async function kjorStrukturimport() {
     }
   }
 
-  // Slettinga kjem etter innlegginga, og berre når alt gjekk inn. Feilar ho halvvegs,
-  // står det ingen halv struktur att, og ei ny innliming gjer det som mangla.
-  let sletta = 0;
-  if (!feila && fjern.slettes.length) {
+  // Innlegginga tek nokre sekund, og i løpet av dei kan nokon ha ført ei rørsle. Derfor blir
+  // slettinga rekna på nytt rett før ho skal skrivast, og den blir berre gjord om det som er
+  // i basen no, er det same som blei vist. Stoppar det her, er strukturane lagt inn, men
+  // ingenting er slett. Ei ny innliming gjer resten.
+  if (!feila) {
+    if (!VINDEX_DEMOMODUS) await lastLager();
+    if (!VINDEX_DEMOMODUS && (lagerdata.feil || lagerdata.kostdataFeil)) {
+      feila++;
+      sisteFeil = "varelisten kunne ikke lastes på nytt før opprydding";
+    } else {
+      fjern = vindexStrukturFjernes(lagerdata.varer, r.strukturar, lagerdata.poster, kostprisFor);
+      const nye = fjern.slettes.filter((a) => !(r.vistSlettes || []).includes(a));
+      if (nye.length) {
+        feila++;
+        sisteFeil = `lagerdata har endret seg: ${nye.length} varekort skulle ikke slettes da du så forhåndsvisningen (${nye.slice(0, 10).join(", ")})`;
+      }
+    }
+  }
+
+  // Slettinga og opprydninga kjem etter innlegginga, og berre når alt gjekk inn. Feilar
+  // ho halvvegs, står det ingen halv struktur att, og ei ny innliming gjer det som mangla.
+  // Varekort med lager blir ikkje sletta: dei mister strukturen, og kostprisen blir sett
+  // som fast kostpris (skrevet sum) på innkjøpslinja. Varekortet sjølv skal ikkje ha kostpris.
+  let sletta = 0, nullstilt = 0, ryddet = false;
+  if (!feila && (fjern.slettes.length || fjern.nullstilles.length)) {
     try {
       if (VINDEX_DEMOMODUS) {
-        lagerdata.varer = lagerdata.varer.filter((v) => !fjern.slettes.includes(String(v.artnr)));
+        const bort = new Set(fjern.slettes);
+        const nulla = new Set(fjern.nullstilles.map((n) => n.artnr));
+        lagerdata.varer = lagerdata.varer
+          .filter((v) => !bort.has(String(v.artnr)))
+          .map((v) => nulla.has(String(v.artnr)) ? { ...v, strukturvare: false, bestarAv: [] } : v);
+        // Også 0 blir skrive: då blir resultatet det same som forhåndsvisninga sa.
+        fjern.nullstilles.forEach((n) => {
+          lagerdata.innkjop[n.artnr] = { ...(lagerdata.innkjop[n.artnr] || {}), artnr: n.artnr,
+            kostfaktor: { type: "skrevet", verdi: n.kostpris } };
+        });
       } else {
-        for (let i = 0; i < fjern.slettes.length; i += 400) {
+        // Batchen har grense på 500 skrivingar. Eit varekort og innkjøpslinja hans hører
+        // saman, og blir aldri delt over to batchar.
+        const einingar = [
+          ...fjern.slettes.map((artnr) => [(b) => b.delete(fb.vareDoc(artnr))]),
+          ...fjern.nullstilles.map((n) => [
+            (b) => b.set(fb.vareDoc(n.artnr), { strukturvare: false, bestarAv: [] }, { merge: true }),
+            (b) => b.set(fb.innkjopDoc(n.artnr),
+              { artnr: n.artnr, kostfaktor: { type: "skrevet", verdi: n.kostpris } }, { merge: true }),
+          ]),
+        ];
+        for (const batchar of vindexDelOpp(einingar, 400)) {
           const batch = fb.writeBatch(fb.db);
-          fjern.slettes.slice(i, i + 400).forEach((artnr) => batch.delete(fb.vareDoc(artnr)));
+          batchar.forEach((f) => f(batch));
           await batch.commit();
         }
       }
       sletta = fjern.slettes.length;
+      nullstilt = fjern.nullstilles.length;
+      ryddet = true;
     } catch (e) {
       feila++;
-      sisteFeil = "sletting av varekort: " + (e && e.message ? e.message : String(e));
+      sisteFeil = "opprydding av varekort: " + (e && e.message ? e.message : String(e));
     }
   }
 
@@ -2348,11 +2440,14 @@ async function kjorStrukturimport() {
   lukkModal();
   teiknLagerside();
   if (feila) {
-    const ingenSletting = fjern.slettes.length && !sletta ? " Ingen varekort er slettet; kjør innlimingen på nytt." : "";
-    melding(`La inn ${inn}. ${feila} feilet — siste feil: ${sisteFeil}.${ingenSletting}`, "warn");
+    const ikkeRydda = (fjern.slettes.length || fjern.nullstilles.length) && !ryddet
+      ? " Opprydninga er ikke ferdig; kjør innlimingen på nytt." : "";
+    melding(`La inn ${inn}. ${feila} feilet — siste feil: ${sisteFeil}.${ikkeRydda}`, "warn");
   } else {
     melding(`La inn stykklisten på ${inn} ${inn === 1 ? "struktur" : "strukturer"}${
-      sletta ? `, og slettet ${sletta} varekort som ikke står i lista` : ""}.`);
+      sletta ? `, og slettet ${sletta} varekort som ikke står i lista` : ""}${
+      nullstilt ? `. ${nullstilt} varekort med lager står igjen som vanlige varer` : ""}${
+      fjern.bunde.length ? `. ${fjern.bunde.length} står igjen som de er, fordi lageret ligg på delene` : ""}.`);
   }
 }
 
