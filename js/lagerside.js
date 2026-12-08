@@ -299,7 +299,9 @@ function trefflista() {
     : lagerdata.varer;
   if (!t) return grunnlag;
   return grunnlag.filter(
-    (v) => String(v.artnr).toLowerCase().includes(t) || String(v.benevning || "").toLowerCase().includes(t)
+    (v) => String(v.artnr).toLowerCase().includes(t)
+      || String(v.benevning || "").toLowerCase().includes(t)
+      || String(v.leverandor || "").toLowerCase().includes(t)
   );
 }
 
@@ -335,7 +337,8 @@ function teiknVarer(el) {
         : `<table class="tabell mt-2">
             <thead><tr><th>Artnr</th><th>Benevning</th><th>Enhet</th><th class="hgr">Veil. pris</th>
               <th class="hgr">Kostpris</th><th class="hgr">Saldo</th>
-              <th class="hgr">Reservert</th><th class="hgr">Min.</th></tr></thead>
+              <th class="hgr">Reservert</th><th class="hgr">Min.</th>
+              <th>Leverandør</th><th>Salgsvare</th><th>Ikke lagervare</th></tr></thead>
             <tbody>${vis.map(varerad).join("")}</tbody>
           </table>`}
     </div>`;
@@ -417,8 +420,7 @@ function varerad(v) {
   const laagt = lagervare && minste > 0 && saldoTal - reservert < minste;
   return `<tr data-vare="${vindexT(v.artnr)}" style="cursor:pointer"${laagt ? ' class="lagerlaagt"' : ""}>
     <td><code>${vindexT(v.artnr)}</code></td>
-    <td>${vindexT(v.benevning)}${vindexErStrukturvare(v) ? ' <span class="merke">struktur</span>' : ""}
-      ${v.lagervare === false ? ' <span class="hint">ikke lagervare</span>' : ""}</td>
+    <td>${vindexT(v.benevning)}${vindexErStrukturvare(v) ? ' <span class="merke">struktur</span>' : ""}</td>
     <td>${vindexT(v.enhet || "")}</td>
     <td class="hgr">${v.veilPris ? kroner(v.veilPris) : ""}</td>
     <td class="hgr">${kost ? kroner(kost) : '<span class="hint">—</span>'}</td>
@@ -431,6 +433,9 @@ function varerad(v) {
          <span class="merke merke-aatvaring${laagt ? "" : " hidden"}"
            data-laagt="${vindexT(v.artnr)}" title="Under minstebeholdningen">lavt</span>`
       : ""}</td>
+    <td>${vindexT(v.leverandor || "")}</td>
+    <td>${v.salgsvare === false ? "nei" : "ja"}</td>
+    <td>${lagervare ? "" : "ja"}</td>
   </tr>`;
 }
 
@@ -1297,6 +1302,7 @@ function opneVare(artnr) {
       ${felt("vf_benevning", "Benevning", v.benevning || "")}
       ${felt("vf_lokasjon", "Lokasjon", v.lokasjon || "", 'list="vf_lokasjon_liste" autocomplete="off"')}
       <datalist id="vf_lokasjon_liste">${lokasjonsnamn().map((n) => `<option value="${vindexT(n)}">`).join("")}</datalist>
+      ${felt("vf_leverandor", "Leverandør", v.leverandor || "")}
       ${felt("vf_gruppe", "Artikkelgruppe", v.gruppe || "")}
       ${felt("vf_enhet", "Enhet", v.enhet || "stk")}
       ${felt("vf_veil", "Veiledende pris", v.veilPris || "", 'type="number" step="0.01"')}
@@ -1310,6 +1316,10 @@ function opneVare(artnr) {
       Lagervare</label>
     <p class="hint">Arbeid, frakt og montering er ikke lagervarer. De har kostpris, men ingen
       beholdning, og skal verken ut i en plukkliste eller telles med i lagerverdien.</p>
+    <label class="hakelinje"><input type="checkbox" id="vf_salgsvare" ${v.salgsvare === false ? "" : "checked"}>
+      Salgsvare</label>
+    <p class="hint">Kan selges selv om den ikke ligger på lager, for eksempel varer som skaffes
+      eller lages etter bestilling.</p>
 
     <h3 class="mt-2">Innkjøp</h3>
     <p class="hint">Dette lagres i en egen samling som bare hovedkontoret kan lese. Selgerne får
@@ -1398,6 +1408,8 @@ async function lagreVare(ny, gammal) {
     veilPris: Number($("#vf_veil").value) || 0,
     minste: Number($("#vf_minste").value) || 0,
     lagervare: $("#vf_lagervare").checked,
+    salgsvare: $("#vf_salgsvare").checked,
+    leverandor: $("#vf_leverandor").value.trim(),
     lokasjon: $("#vf_lokasjon").value.trim(),
   };
   // Strukturen blir ståande som han er — han blir ikkje redigert herfrå.
