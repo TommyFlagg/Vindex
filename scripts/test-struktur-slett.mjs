@@ -4,8 +4,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const kjelde = fs.readFileSync("js/lager.js", "utf8").replace(/^export /gm, "");
-const { fjernes, erStruktur, lesStruktur, ugyldige } = vm.runInNewContext(
-  kjelde + ";({ fjernes: vindexStrukturFjernes, erStruktur: vindexErStrukturvare, lesStruktur: vindexStrukturrader, ugyldige: vindexUgyldigeStrukturar })",
+const { fjernes, erStruktur, lesStruktur, ugyldige, tilVare } = vm.runInNewContext(
+  kjelde + ";({ fjernes: vindexStrukturFjernes, erStruktur: vindexErStrukturvare, lesStruktur: vindexStrukturrader, ugyldige: vindexUgyldigeStrukturar, tilVare: vindexStrukturTilVare })",
   { console }
 );
 
@@ -83,6 +83,25 @@ console.log("UGYLDIGE ARTIKKELNUMMER");
   p("tom er ugyldig", ugyldige([{ artnr: "" }]).length, 1);
   p("3149 er gyldig", ugyldige([{ artnr: "3149" }]).length, 0);
   p("A27 er gyldig", ugyldige([{ artnr: "A27" }]).length, 0);
+}
+
+console.log("SAMME DEL FLERE GANGER");
+{
+  const s = {
+    artnr: "7300",
+    delar: [
+      { artnr: "3030", antall: 15 },
+      { artnr: "3141", antall: 0.78 },
+      { artnr: "3141", antall: 1.46 },
+      { artnr: "3141", antall: 0.5, opsjon: true },   // opsjon blir ikkje lagt inn
+    ],
+  };
+  const v = tilVare(s);
+  p("3141 blir éi linje med summert antal", v.bestarAv, [{ artnr: "3030", antall: 15 }, { artnr: "3141", antall: 2.24 }]);
+  p("delane blir ikkje endra når dei er ulike", tilVare({ artnr: "1", delar: [{ artnr: "2", antall: 1 }, { artnr: "3", antall: 2 }] }).bestarAv,
+    [{ artnr: "2", antall: 1 }, { artnr: "3", antall: 2 }]);
+  p("flyttal blir avrunda, ingen 2,2399999", tilVare({ artnr: "1", delar: [{ artnr: "2", antall: 0.1 }, { artnr: "2", antall: 0.2 }] }).bestarAv,
+    [{ artnr: "2", antall: 0.3 }]);
 }
 
 console.log(`\n${ok} testar OK` + (feil ? `, ${feil} FEILA` : ", ingen feil"));

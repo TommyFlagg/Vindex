@@ -1451,6 +1451,20 @@ function vindexStrukturrader(tekst) {
   return { strukturar, hoppa };
 }
 
+/**
+ * Same del på fleire linjer i ei struktur blir éi linje med summert antal. Bravo
+ * summerer linjene i totalen, så kostprisen og lagertrekket blir det same, men
+ * stykklista blir lettare å lese.
+ */
+function vindexSlaaSammen(delar) {
+  const sum = new Map();
+  for (const d of delar) {
+    const artnr = String(d.artnr);
+    sum.set(artnr, (sum.get(artnr) || 0) + Number(d.antall));
+  }
+  return [...sum].map(([artnr, antall]) => ({ artnr, antall: Math.round(antall * 10000) / 10000 }));
+}
+
 /** Det som skal lagrast på varekortet. Berre artnr og antal — kostprisen blir rekna. */
 function vindexStrukturTilVare(struktur) {
   return {
@@ -1460,8 +1474,8 @@ function vindexStrukturTilVare(struktur) {
     // eigne innkjøpsprisar som endrar seg. Eit frose tal her ville sagt at ei
     // ferdigvare kostar det same i fjor som i år.
     // Opsjonar blir ikkje lagde inn før nokon har valt dei.
-    bestarAv: struktur.delar
-      .filter((d) => d.artnr && d.antall && !d.opsjon)
-      .map((d) => ({ artnr: String(d.artnr), antall: d.antall })),
+    bestarAv: vindexSlaaSammen(
+      struktur.delar.filter((d) => d.artnr && d.antall && !d.opsjon)
+    ),
   };
 }
