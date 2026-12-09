@@ -882,6 +882,24 @@ function vindexStrukturFjernes(varer, nye, poster, kostprisFor) {
   return ut;
 }
 
+/** Slettingar over dette talet må stadfestast med talet før innlimingen. */
+const VINDEX_GRENSE_STADFESTING = 10;
+
+/** Krev denne innlimingen at brukaren skriv inn talet på slettingane? */
+function vindexKrevStadfesting(antall) {
+  return antall > VINDEX_GRENSE_STADFESTING;
+}
+
+/**
+ * Stemmer stadfestinga? Under grensa treng ingen stadfesting. Over den må brukaren skrive
+ * inn det nøyaktige talet på varekort som skal slettast, og ikkje berre klikke. Ei halv
+ * liste med éin struktur skal ikkje kunne slette resten av varelista med eitt klikk.
+ */
+function vindexSlettingStadfestast(antall, skrevet) {
+  if (!vindexKrevStadfesting(antall)) return true;
+  return String(skrevet || "").trim() === String(antall);
+}
+
 /**
  * Strukturer med eit artikkelnummer som ikkje kan vere eit varekort-ID. Firestore
  * tek ikkje imot «.» eller «..» som dokument-ID, så dei må stoppe innlegginga.

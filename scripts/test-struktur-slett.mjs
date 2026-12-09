@@ -4,8 +4,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const kjelde = fs.readFileSync("js/lager.js", "utf8").replace(/^export /gm, "");
-const { fjernesRaa, erStruktur, lesStruktur, ugyldige, tilVare, byggSnapshot, postar, reserver, lagersaldo, harLager, delOpp } = vm.runInNewContext(
-  kjelde + ";({ fjernesRaa: vindexStrukturFjernes, erStruktur: vindexErStrukturvare, lesStruktur: vindexStrukturrader, ugyldige: vindexUgyldigeStrukturar, tilVare: vindexStrukturTilVare, byggSnapshot: vindexByggSnapshot, postar: vindexSnapshotPostar, reserver: vindexReservert, lagersaldo: vindexLagersaldo, harLager: vindexHarLager, delOpp: vindexDelOpp })",
+const { fjernesRaa, erStruktur, lesStruktur, ugyldige, tilVare, byggSnapshot, postar, reserver, lagersaldo, harLager, delOpp, krevStad, stadfestast } = vm.runInNewContext(
+  kjelde + ";({ fjernesRaa: vindexStrukturFjernes, erStruktur: vindexErStrukturvare, lesStruktur: vindexStrukturrader, ugyldige: vindexUgyldigeStrukturar, tilVare: vindexStrukturTilVare, byggSnapshot: vindexByggSnapshot, postar: vindexSnapshotPostar, reserver: vindexReservert, lagersaldo: vindexLagersaldo, harLager: vindexHarLager, delOpp: vindexDelOpp, krevStad: vindexKrevStadfesting, stadfestast: vindexSlettingStadfestast })",
   { console }
 );
 // Dei eldre testane har ingen lagerpostar og ingen kostpriser: då er det ingen lager å ta vare på.
@@ -247,6 +247,20 @@ console.log("LAGERVARE FALSE MED EIGE LAGER BLIR STÅANDE");
   const r = fjernes(varer, [], poster);
   p("D3 blir ikkje gjort til vanleg vare, han står urørt", r.bunde, ["D3"]);
   p("…og blir ikkje nullstilt", r.nullstilles, []);
+}
+
+console.log("STADFESTING AV STORE SLETTINGAR");
+{
+  p("10 slettingar krev ingen stadfesting", krevStad(10), false);
+  p("11 slettingar krev stadfesting", krevStad(11), true);
+  p("under grensa går det utan tal", stadfestast(0, ""), true);
+  p("10 går utan tal", stadfestast(10, ""), true);
+  p("11 utan tal stoppar", stadfestast(11, ""), false);
+  p("11 med «11» går", stadfestast(11, "11"), true);
+  p("11 med « 11 » går òg", stadfestast(11, " 11 "), true);
+  p("11 med «12» stoppar", stadfestast(11, "12"), false);
+  p("73 med «7» stoppar", stadfestast(73, "7"), false);
+  p("73 med «73» går", stadfestast(73, "73"), true);
 }
 
 console.log("BATCHAR SPLITTAR IKKJE EI EINING");
