@@ -13,10 +13,10 @@
 
 import {
   $, $$, app, fb, settTeiknar, settOppstart, visDemohint,
-  datoTekst, melding, opneModal, lukkModal, skrivUtDel} from "./verktoy-felles.js?v=9079c0f3";
-import { eksportValg, kopleEksport } from "./eksport.js?v=db485cc8";
-import { lastKundar, teiknKundar, kundedata } from "./kunderegister.js?v=75c00af5";
-import { lastVarsel, teiknVarselboks, varseldata } from "./varselboks.js?v=09d5603d";
+  datoTekst, melding, opneModal, lukkModal, skrivUtDel} from "./verktoy-felles.js?v=f6abcde9";
+import { eksportValg, kopleEksport } from "./eksport.js?v=fae3414b";
+import { lastKundar, teiknKundar, kundedata } from "./kunderegister.js?v=96087fc2";
+import { lastVarsel, teiknVarselboks, varseldata } from "./varselboks.js?v=177baa10";
 
 settTeiknar(() => teiknAlt());
 settOppstart(() => visPanel(), { roller: ["ordre", "admin"] });

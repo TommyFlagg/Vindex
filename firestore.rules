@@ -326,6 +326,14 @@ service cloud.firestore {
       allow write: if erAdmin();
     }
 
+    // Tollvaretypar: HS-nummer og beskrivelse per type. Ikkje hemmeleg, men
+    // ein klassifisering skal berre endrast av hovudkontoret. Alle innlogga
+    // treng dei for å skrive tollopplysningar på ordrebekreftelsen.
+    match /tolltyper/{typeId} {
+      allow read: if erSeljar();
+      allow create, update, delete: if erAdmin();
+    }
+
     // ========================================================================
     // LAGER OG INNKJØP
     // ------------------------------------------------------------------------

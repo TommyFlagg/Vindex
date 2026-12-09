@@ -35,7 +35,7 @@ async function sikreFirebase() {
   if (VINDEX_DEMOMODUS || fbLasta) return fb;
   fbLasta = true;
   try {
-    fb = await import("./firebase-init.js?v=7258aa6b");
+    fb = await import("./firebase-init.js?v=d2f4dddd");
   } catch (err) {
     console.error("Fekk ikkje lasta Firebase:", err);
     const boks = document.querySelector("#skjema") || document.body;
