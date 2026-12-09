@@ -2316,7 +2316,21 @@ function teiknStrukturfasit() {
     boks.innerHTML = `<div class="notice notice-warn mt-2">Varelisten er ikke fullt lastet. Last siden på nytt
       før du legger inn strukturer, ellers blir kostprisene feil.</div>` + boks.innerHTML;
   }
-  $("#st_lagre").disabled = !r.strukturar.length || ugyldige.length > 0 || blokkert;
+  const grunnlagOk = Boolean(r.strukturar.length) && !ugyldige.length && !blokkert;
+  // Mange slettingar må stadfestast med talet. Ei halv liste skal ikkje kunne slette resten
+  // av varelista med eitt klikk.
+  const antallSlett = fjern.slettes.length;
+  if (vindexKrevStadfesting(antallSlett)) {
+    boks.innerHTML = `<div class="notice notice-warn mt-2"><strong>Denne innlimingen sletter ${antallSlett}
+      varekort.</strong> Er det ei komplett liste fra Bravo? Skriv inn tallet ${antallSlett} under for å bekrefte.</div>
+      <div class="field mt-1"><label for="st_bekreft">Skriv inn ${antallSlett}</label>
+      <input id="st_bekreft" type="text" inputmode="numeric" autocomplete="off"></div>` + boks.innerHTML;
+    const felt = $("#st_bekreft");
+    felt.addEventListener("input", () => {
+      $("#st_lagre").disabled = !grunnlagOk || !vindexSlettingStadfestast(antallSlett, felt.value);
+    });
+  }
+  $("#st_lagre").disabled = !grunnlagOk || !vindexSlettingStadfestast(antallSlett, "");
   $("#st_lagre").textContent = `Legg inn ${r.strukturar.length} ${
     r.strukturar.length === 1 ? "struktur" : "strukturer"}${
     fjern.slettes.length ? ` og slett ${fjern.slettes.length} varekort` : ""}${
@@ -2329,6 +2343,9 @@ async function kjorStrukturimport() {
   if (vindexUgyldigeStrukturar(r.strukturar).length) return;
   const knapp = $("#st_lagre");
   knapp.disabled = true;
+  // Stadfestinga blir lesen med éin gong, før første await. Då må det som er skrive vere for
+  // lista som blei klikka, og ikkje for ei lista som er lima inn medan lagerdata blir lasta.
+  const stadfestKlikk = $("#st_bekreft") ? $("#st_bekreft").value : "";
   // Lagerdata kan vere gamle: nokon kan ha ført ei rørsle eller ein reservasjon sidan sida
   // blei lasta. Då må slettinga reknast på det som står no, og ikkje på det forhåndsvisninga
   // viste. Vi les på nytt, og stoppar om det dukkar opp sletting som ikkje var vist.
@@ -2346,6 +2363,14 @@ async function kjorStrukturimport() {
   if (nyeSletter.length) {
     knapp.disabled = false;
     melding(`Lagerdata har endret seg siden lista ble lest inn: ${nyeSletter.length} varekort skulle ikke slettes da du så forhåndsvisningen (${nyeSletter.slice(0, 10).join(", ")}). Se over lista på nytt.`, "warn");
+    teiknStrukturfasit();
+    return;
+  }
+
+  // Stadfestinga må stemme med det som faktisk skal slettast.
+  if (!vindexSlettingStadfestast(fjern.slettes.length, stadfestKlikk)) {
+    knapp.disabled = false;
+    melding(`Skriv inn ${fjern.slettes.length} for å bekrefte sletting av ${fjern.slettes.length} varekort.`, "warn");
     teiknStrukturfasit();
     return;
   }
@@ -2386,6 +2411,10 @@ async function kjorStrukturimport() {
       if (nye.length) {
         feila++;
         sisteFeil = `lagerdata har endret seg: ${nye.length} varekort skulle ikke slettes da du så forhåndsvisningen (${nye.slice(0, 10).join(", ")})`;
+      }
+      else if (!vindexSlettingStadfestast(fjern.slettes.length, stadfestKlikk)) {
+        feila++;
+        sisteFeil = `stadfestinga passer ikke: ${fjern.slettes.length} varekort skal slettes nå. Last siden og les lista inn på nytt`;
       }
     }
   }
