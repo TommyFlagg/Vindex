@@ -23,7 +23,7 @@ export let fb = null;
 // melding, berre eit innloggingsskjema som ikkje gjer noko når du trykkjer.
 if (!VINDEX_DEMOMODUS) {
   try {
-    fb = await import("./firebase-init.js?v=7258aa6b");
+    fb = await import("./firebase-init.js?v=d2f4dddd");
   } catch (err) {
     console.error("Fekk ikkje lasta Firebase:", err);
     // Modulen er defer, så DOMContentLoaded kan alt ha gått. Då skal varselet

@@ -1613,3 +1613,98 @@ function vindexStrukturTilVare(struktur) {
     ),
   };
 }
+
+// ===========================================================================
+// Tollopplysningar og transportvekt
+// ---------------------------------------------------------------------------
+// Sendingar til Nord-Norge går via Sverige, og transportøren treng HS-nummer og
+// vekt per varelinje. Tollvaretypen står i eit register: éin klassifisering per
+// type, og kvar artikkel peikar på éin type. Nettovekta ligg på artikkelen, per
+// salgsenhet. Bruttovekta kjem ved pakking, og emballasjen blir fordelt etter
+// nettovekt. Dette er ein rekneregel. Kva HS-nummer som er riktig, må Tolletaten
+// eller Bring bekrefte, og det blir aldri gjetta her.
+// ===========================================================================
+
+/** Dei seks første sifra i HS-nummeret, slik transportøren og tollen treng dei. */
+function vindexHS6(hs8) {
+  const siffer = String(hs8 || "").replace(/\D/g, "");
+  return siffer.length >= 6 ? siffer.slice(0, 6) : "";
+}
+
+const vindexRund4 = (n) => Math.round(n * 10000) / 10000;
+const vindexRund3 = (n) => Math.round(n * 1000) / 1000;
+
+/**
+ * Tollrader for ei ordre: linjene grupperte på tollvaretype, med nettovekt og vareverdi.
+ *
+ * Ei linje som ikkje kan talast, blir ikkje lagd inn stille. Ho kjem i `mangler` med
+ * grunnen, for ein sending med vekt som ser rett ut men manglar ei linje, er verre enn
+ * ein sending som blir stoppa.
+ */
+function vindexTollRader(linjer, varer, tolltyper) {
+  const vk = Array.isArray(varer)
+    ? Object.fromEntries(varer.map((v) => [String(v.artnr), v]))
+    : (varer || {});
+  const tk = Object.fromEntries((tolltyper || []).map((t) => [String(t.id), t]));
+  const grupper = {};
+  const mangler = [];
+  (linjer || []).forEach((l) => {
+    const artnr = String(l.kode ?? l.artnr ?? "");
+    const antall = parseFloat(l.antall) || 0;
+    if (!antall) return;
+    const v = vk[artnr];
+    if (!v) { mangler.push({ artnr, benevning: "", arsak: "finst ikkje i varelista" }); return; }
+    const tt = v.tolltype ? tk[String(v.tolltype)] : null;
+    const nettovekt = parseFloat(v.nettovekt);
+    if (!tt) { mangler.push({ artnr, benevning: v.benevning || "", arsak: "mangler tollvaretype" }); return; }
+    if (!(nettovekt > 0)) { mangler.push({ artnr, benevning: v.benevning || "", arsak: "mangler nettovekt" }); return; }
+    const g = grupper[String(tt.id)] = grupper[String(tt.id)] || {
+      tolltype: String(tt.id),
+      beskrivelse: tt.beskrivelse || "",
+      hs8: String(tt.hs8 || ""),
+      hs6: vindexHS6(tt.hs8),
+      nettovekt: 0,
+      vareverdi: 0,
+      artiklar: [],
+    };
+    g.nettovekt += antall * nettovekt;
+    g.vareverdi += parseFloat(l.vareverdi) || 0;
+    if (!g.artiklar.includes(artnr)) g.artiklar.push(artnr);
+  });
+  const rader = Object.values(grupper).map((g) => ({
+    ...g,
+    nettovekt: vindexRund3(g.nettovekt),
+    vareverdi: vindexRund4(g.vareverdi),
+  }));
+  return { rader, mangler };
+}
+
+/**
+ * Fordeler bruttovekta på tollradene. Emballasjen (brutto minus netto) blir fordelt etter
+ * nettovekt, så ei rad med dobbel nettovekt får dobbel emballasje. Summen blir alltid lik
+ * bruttovekta, sidan siste rad tek det som er att etter avrundinga.
+ *
+ * Om fordelinga godtek transportøren ved blanda paller, må sjekkast mot Brings krav.
+ */
+function vindexFordelBrutto(rader, brutto) {
+  const b = parseFloat(brutto) || 0;
+  const netto = (rader || []).reduce((n, r) => n + r.nettovekt, 0);
+  if (!rader || !rader.length) return { rader: [], feil: "Ingen tollrader å fordele på." };
+  if (!(netto > 0)) return { rader: rader.map((r) => ({ ...r, bruttovekt: 0 })), feil: "Nettovekta er null." };
+  if (b < netto) {
+    return {
+      rader: rader.map((r) => ({ ...r, bruttovekt: 0 })),
+      feil: `Bruttovekta (${vindexRund3(b)} kg) er mindre enn nettovekta (${vindexRund3(netto)} kg).`,
+    };
+  }
+  const emballasje = b - netto;
+  let sum = 0;
+  const ut = rader.map((r, i) => {
+    const bv = i === rader.length - 1
+      ? vindexRund3(b - sum)
+      : vindexRund3(r.nettovekt + (emballasje * r.nettovekt) / netto);
+    sum += bv;
+    return { ...r, bruttovekt: bv };
+  });
+  return { rader: ut, feil: null };
+}

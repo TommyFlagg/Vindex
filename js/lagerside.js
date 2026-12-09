@@ -13,8 +13,8 @@
 
 import {
   $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel,
-} from "./verktoy-felles.js?v=9079c0f3";
-import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=db485cc8";
+} from "./verktoy-felles.js?v=f6abcde9";
+import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=fae3414b";
 
 // Alt som er henta, samla ein stad. Fyllast i lastLager og lesast av resten.
 const VINDEX_KOSTFAKTORDOK = "_kostfaktor";
@@ -150,6 +150,15 @@ export async function lastLager() {
     lagerdata.arskurs = {};
     lagerdata.valutaLogg = [];
     lagerdata.kostdataFeil = true;
+  }
+  // Tollregisteret skal ikke stoppe lagerarbeidet. Feiler lesingen, får varekortet en melding om det.
+  try {
+    const tt = await fb.getDocs(fb.tolltypeCol());
+    lagerdata.tolltyper = tt.docs.map((d) => ({ id: d.id, ...d.data() }));
+    lagerdata.tolltypeFeil = false;
+  } catch (e) {
+    lagerdata.tolltyper = [];
+    lagerdata.tolltypeFeil = true;
   }
   // Varsla blir sjekka når hovudkontoret opnar lageret. Dei treng ingen
   // tenar: den som kan bestille er den som er her.
@@ -323,6 +332,7 @@ function teiknVarer(el) {
         <button class="btn btn-ghost btn-sm" id="importer">Importer fra regneark</button>
         <button class="btn btn-ghost btn-sm" id="kostfaktorar">Kostfaktor per gruppe</button>
         <button class="btn btn-ghost btn-sm" id="importerStruktur">Importer strukturer</button>
+        ${app.brukar.rolle === "admin" ? '<button class="btn btn-ghost btn-sm" id="tolltypar">Tollvaretyper</button>' : ""}
         <button class="btn btn-ghost btn-sm" id="importerLokasjon">Importer lokasjoner</button>
         <button class="btn btn-ghost btn-sm" id="minstelager">Sett minstebeholdning</button>
         <button class="btn btn-ghost btn-sm" id="telleliste">Varetelling</button>
@@ -368,6 +378,7 @@ function teiknVarer(el) {
   $("#importer").addEventListener("click", opneImport);
   $("#kostfaktorar").addEventListener("click", opneGruppefaktorar);
   $("#importerStruktur").addEventListener("click", opneStrukturimport);
+  if ($("#tolltypar")) $("#tolltypar").addEventListener("click", opneTolltypar);
   $("#importerLokasjon").addEventListener("click", opneLokasjonimport);
   $("#minstelager").addEventListener("click", opneMinstelager);
   $("#telleliste").addEventListener("click", opneTelleliste);
@@ -1296,6 +1307,75 @@ function felt(id, merkelapp, verdi, ekstra = "") {
     <input id="${id}" value="${String(verdi == null ? "" : verdi).replace(/"/g, "&quot;")}" ${ekstra}></div>`;
 }
 
+// -- Tollvaretyper -----------------------------------------------------------
+// Registeret: én HS-klassifisering per type, og artiklene peker på én type. Bare hovedkontoret
+// endrer det. Klassifiseringen skal være bekreftet av Tolletaten eller Bring før den brukes på en
+// sending. Søketreff i tolltariffen er ikke nok alene.
+
+function opneTolltypar() {
+  opneModal("Tollvaretyper", `
+    <p class="lead">Én rad per tollvaretype. Artiklene peker på én type, så HS-nummeret skrives én gang.
+      Skriv inn hele 8-sifrede nummeret. Systemet bruker de seks første på transportbestillingen.
+      Ikke legg inn et nummer før det er bekreftet.</p>
+    <table class="tabell"><thead><tr><th>Beskrivelse</th><th>HS-nummer</th>
+      <th class="hgr">Artikler</th><th></th></tr></thead>
+      <tbody id="tt_liste"></tbody></table>
+    <h3 class="mt-2" id="tt_tittel">Ny tollvaretype</h3>
+    <input type="hidden" id="tt_id" value="">
+    <div class="field"><label for="tt_beskrivelse">Beskrivelse</label>
+      <input id="tt_beskrivelse" type="text" placeholder="Stolper til PVC-rekkverk"></div>
+    <div class="field"><label for="tt_hs8">HS-nummer (8 siffer)</label>
+      <input id="tt_hs8" type="text" inputmode="numeric" placeholder="73181500"></div>
+  `, `<button class="btn" id="tt_lagre">Lagre</button>
+      <button class="btn btn-ghost" id="tt_ny">Ny</button>
+      <button class="btn btn-ghost" id="tt_lukk">Lukk</button>`);
+
+  const tegn = () => {
+    const rader = (lagerdata.tolltyper || [])
+      .slice().sort((a, b) => String(a.hs8 || "").localeCompare(String(b.hs8 || ""), "nb"))
+      .map((t) => {
+        const antall = lagerdata.varer.filter((v) => String(v.tolltype || "") === String(t.id)).length;
+        return `<tr><td>${vindexT(t.beskrivelse || "")}</td><td><code>${vindexT(t.hs8 || "")}</code></td>
+          <td class="hgr">${antall}</td>
+          <td><button class="btn btn-ghost btn-sm" data-rediger="${vindexT(t.id)}">Rediger</button></td></tr>`;
+      }).join("");
+    $("#tt_liste").innerHTML = rader || '<tr><td colspan="4" class="hint">Ingen tollvaretyper ennå.</td></tr>';
+    $$("[data-rediger]").forEach((b) => b.addEventListener("click", () => fyll(b.dataset.rediger)));
+  };
+  const nullstill = () => {
+    $("#tt_id").value = ""; $("#tt_beskrivelse").value = ""; $("#tt_hs8").value = "";
+    $("#tt_tittel").textContent = "Ny tollvaretype";
+  };
+  const fyll = (id) => {
+    const t = (lagerdata.tolltyper || []).find((x) => String(x.id) === String(id));
+    if (!t) return;
+    $("#tt_id").value = t.id; $("#tt_beskrivelse").value = t.beskrivelse || ""; $("#tt_hs8").value = t.hs8 || "";
+    $("#tt_tittel").textContent = "Rediger tollvaretype";
+  };
+  const lagre = async () => {
+    const beskrivelse = $("#tt_beskrivelse").value.trim();
+    const hs8 = $("#tt_hs8").value.replace(/\D/g, "");
+    const id = $("#tt_id").value || ("t" + Date.now().toString(36));
+    if (!beskrivelse) { melding("Skriv inn en beskrivelse.", "warn"); return; }
+    if (hs8.length !== 8) { melding("HS-nummeret må ha 8 siffer, slik det står i tolltariffen.", "warn"); return; }
+    const data = { beskrivelse, hs8 };
+    if (!VINDEX_DEMOMODUS) {
+      try { await fb.setDoc(fb.tolltypeDoc(id), data, { merge: true }); }
+      catch (e) { melding("Fikk ikke lagret: " + (e && e.message ? e.message : e), "warn"); return; }
+    }
+    const i = (lagerdata.tolltyper || []).findIndex((t) => String(t.id) === String(id));
+    if (i >= 0) lagerdata.tolltyper[i] = { ...lagerdata.tolltyper[i], ...data };
+    else lagerdata.tolltyper = [...(lagerdata.tolltyper || []), { id, ...data }];
+    melding(`Tollvaretypen «${beskrivelse}» er lagret.`);
+    nullstill(); tegn();
+  };
+
+  $("#tt_lagre").addEventListener("click", lagre);
+  $("#tt_ny").addEventListener("click", nullstill);
+  $("#tt_lukk").addEventListener("click", lukkModal);
+  tegn();
+}
+
 function opneVare(artnr) {
   const ny = !artnr;
   const v = ny ? { enhet: "stk", lagervare: true } : (lagerdata.varer.find((x) => String(x.artnr) === String(artnr)) || {});
@@ -1309,6 +1389,13 @@ function opneVare(artnr) {
       ${felt("vf_lokasjon", "Lokasjon", v.lokasjon || "", 'list="vf_lokasjon_liste" autocomplete="off"')}
       <datalist id="vf_lokasjon_liste">${lokasjonsnamn().map((n) => `<option value="${vindexT(n)}">`).join("")}</datalist>
       ${felt("vf_leverandor", "Leverandør", v.leverandor || "")}
+      ${felt("vf_nettovekt", "Nettovekt, kg per enhet", v.nettovekt || "", 'type="number" step="0.001" min="0"')}
+      <div class="field"><label for="vf_tolltype">Tollvaretype</label>
+        <select id="vf_tolltype"><option value="">— ingen —</option>${(lagerdata.tolltyper || [])
+          .slice().sort((a, b) => String(a.hs8 || "").localeCompare(String(b.hs8 || ""), "nb"))
+          .map((t) => `<option value="${vindexT(t.id)}"${String(v.tolltype || "") === String(t.id) ? " selected" : ""}>${vindexT(t.hs8 || "")} · ${vindexT(t.beskrivelse || "")}</option>`).join("")}</select>
+        ${lagerdata.tolltypeFeil ? '<p class="hint">Tollregisteret kunne ikke lastes. Last siden på nytt før du setter tollvaretype.</p>' : ""}
+      </div>
       ${felt("vf_gruppe", "Artikkelgruppe", v.gruppe || "")}
       ${felt("vf_enhet", "Enhet", v.enhet || "stk")}
       ${felt("vf_veil", "Veiledende pris", v.veilPris || "", 'type="number" step="0.01"')}
@@ -1417,6 +1504,8 @@ async function lagreVare(ny, gammal) {
     salgsvare: $("#vf_salgsvare").checked,
     leverandor: $("#vf_leverandor").value.trim(),
     lokasjon: $("#vf_lokasjon").value.trim(),
+    tolltype: $("#vf_tolltype").value || null,
+    nettovekt: Number($("#vf_nettovekt").value) || null,
   };
   // Strukturen blir ståande som han er — han blir ikkje redigert herfrå.
   if (gammal.bestarAv) vare.bestarAv = gammal.bestarAv;
