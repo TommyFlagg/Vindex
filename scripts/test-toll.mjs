@@ -4,8 +4,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const kjelde = fs.readFileSync("js/lager.js", "utf8").replace(/^export /gm, "");
-const { hs6, rader, fordel, lesVinpro, forhandsvis, utskrift } = vm.runInNewContext(
-  kjelde + ";({ hs6: vindexHS6, rader: vindexTollRader, fordel: vindexFordelBrutto, lesVinpro: vindexLesVinpro, forhandsvis: vindexForhandsvisImport, utskrift: vindexTollUtskrift })",
+const { hs6, rader, fordel, lesVinpro, forhandsvis, utskrift, lister, leggTil, STANDARD } = vm.runInNewContext(
+  kjelde + ";({ hs6: vindexHS6, rader: vindexTollRader, fordel: vindexFordelBrutto, lesVinpro: vindexLesVinpro, forhandsvis: vindexForhandsvisImport, utskrift: vindexTollUtskrift, lister: vindexListerMed, leggTil: vindexLeggTil, STANDARD: VINDEX_LISTER_STANDARD })",
   { console }
 );
 
@@ -168,6 +168,25 @@ console.log("UTSKRIFT AV TOLLOPPLYSNINGAR");
   p("manglande nettovekt blir vist på utskrifta", u2.mangler.map((m) => m.arsak), ["mangler nettovekt"]);
   const u3 = utskrift([{ kode: "7359", antall: 1, pris: 10 }], v, { "7359": "CN" });
   p("valt land overstyrer landet som står i fila", u3.linjer[0].opprinnelse, "CN");
+}
+
+console.log("LISTER: LOKASJON, ENHET OG GRUPPE");
+{
+  const std = lister(null);
+  p("uten lagra liste brukes standardlista", std.lokasjoner.length, 13);
+  p("«Emballasje» står på lokasjonslista", std.lokasjoner.includes("Emballasje"), true);
+  p("«Embalasje» står ikkje på lista", std.lokasjoner.includes("Embalasje"), false);
+  p("enhetene er STK, M, M2, SET, MM, MIN", std.enheter, ["STK", "M", "M2", "SET", "MM", "MIN"]);
+  p("grupper har nummer og navn", std.grupper[0], { nr: "1", navn: "Vindex-Gjerde" });
+  const lagra = lister({ lokasjoner: ["Lager 1"], enheter: ["STK"], grupper: [{ nr: "1", navn: "Gjerde" }] });
+  p("lagra liste erstattar standardlista", lagra.lokasjoner, ["Lager 1"]);
+  p("manglande felt i lagra dokument gir standard", lister({ lokasjoner: ["X"] }).enheter, STANDARD.enheter);
+  p("tomt dokument gir standard", lister({}).grupper.length, STANDARD.grupper.length);
+  p("ny verdi blir lagt til", leggTil(["Lager 1"], "Lager 4").liste, ["Lager 1", "Lager 4"]);
+  p("ny verdi blir trimma", leggTil(["Lager 1"], "  Lager 4  ").liste, ["Lager 1", "Lager 4"]);
+  p("tom verdi blir avvist", leggTil(["Lager 1"], "   ").feil !== null, true);
+  p("dobbel verdi utan omsyn til store bokstavar blir avvist", leggTil(["Lager 1"], "lager 1").feil !== null, true);
+  p("avvist verdi endrar ikkje lista", leggTil(["Lager 1"], "lager 1").liste, ["Lager 1"]);
 }
 
 console.log(`\n${ok} testar OK` + (feil ? `, ${feil} FEILA` : ", ingen feil"));

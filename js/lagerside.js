@@ -13,8 +13,8 @@
 
 import {
   $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel,
-} from "./verktoy-felles.js?v=9079c0f3";
-import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=db485cc8";
+} from "./verktoy-felles.js?v=93b2f77f";
+import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=0ced3372";
 
 // Alt som er henta, samla ein stad. Fyllast i lastLager og lesast av resten.
 const VINDEX_KOSTFAKTORDOK = "_kostfaktor";
@@ -150,6 +150,13 @@ export async function lastLager() {
     lagerdata.arskurs = {};
     lagerdata.valutaLogg = [];
     lagerdata.kostdataFeil = true;
+  }
+  // Listene for lokasjon, enhet og gruppe. Manglar dokumentet, eller feilar lesinga, blir standardlista brukt.
+  try {
+    const ls = await fb.getDoc(fb.listerDoc());
+    lagerdata.lister = vindexListerMed(ls.exists() ? ls.data() : null);
+  } catch (e) {
+    lagerdata.lister = vindexListerMed(null);
   }
   // Varsla blir sjekka når hovudkontoret opnar lageret. Dei treng ingen
   // tenar: den som kan bestille er den som er her.
@@ -324,6 +331,7 @@ function teiknVarer(el) {
         <button class="btn btn-ghost btn-sm" id="kostfaktorar">Kostfaktor per gruppe</button>
         <button class="btn btn-ghost btn-sm" id="importerStruktur">Importer strukturer</button>
         ${app.brukar.rolle === "admin" ? '<button class="btn btn-ghost btn-sm" id="importerVinpro">Importer HS og opprinnelse</button>' : ""}
+        ${app.brukar.rolle === "admin" ? '<button class="btn btn-ghost btn-sm" id="listerknapp">Lister</button>' : ""}
         <button class="btn btn-ghost btn-sm" id="importerLokasjon">Importer lokasjoner</button>
         <button class="btn btn-ghost btn-sm" id="minstelager">Sett minstebeholdning</button>
         <button class="btn btn-ghost btn-sm" id="telleliste">Varetelling</button>
@@ -370,6 +378,7 @@ function teiknVarer(el) {
   $("#kostfaktorar").addEventListener("click", opneGruppefaktorar);
   $("#importerStruktur").addEventListener("click", opneStrukturimport);
   if ($("#importerVinpro")) $("#importerVinpro").addEventListener("click", opneVinproimport);
+  if ($("#listerknapp")) $("#listerknapp").addEventListener("click", opneLister);
   $("#importerLokasjon").addEventListener("click", opneLokasjonimport);
   $("#minstelager").addEventListener("click", opneMinstelager);
   $("#telleliste").addEventListener("click", opneTelleliste);
@@ -1386,6 +1395,81 @@ async function kjorVinproimport(f) {
     + (f2.feil.length ? ` ${f2.feil.length} rader blei hoppa over.` : ""));
 }
 
+// -- Lister: lokasjon, enhet og artikkelgruppe ---------------------------------------
+// Berre admin legg til. Verdiane blir lagra i settings/lister. Ein artikkel som alt har ein
+// verdi som ikkje står i lista, beheld verdien til han blir redigert. Ingen artiklar får ny
+// lokasjon av at ei liste blir endra.
+
+function listerForVisning() {
+  return lagerdata.lister || vindexListerMed(null);
+}
+
+/** Ein nedtrekksliste. Verdien frå artikkelen blir vist sjølv om han ikkje står i lista. */
+function valgliste(liste, valgt, tomtekst) {
+  const elementer = liste.map((x) => (typeof x === "string" ? { verdi: x, tekst: x } : x));
+  if (valgt && !elementer.some((e) => e.verdi === valgt)) elementer.push({ verdi: valgt, tekst: valgt });
+  const tom = tomtekst === null ? "" : `<option value="">${vindexT(tomtekst)}</option>`;
+  return tom + elementer.map((e) =>
+    `<option value="${vindexT(e.verdi)}"${e.verdi === valgt ? " selected" : ""}>${vindexT(e.tekst)}</option>`).join("");
+}
+
+/** Lagrar éi liste i settings/lister. Dei andre listene blir ståande som dei er. */
+async function lagreListeverdi(nokkel, nytt) {
+  const neste = { ...listerForVisning(), [nokkel]: nytt };
+  if (!VINDEX_DEMOMODUS) await fb.setDoc(fb.listerDoc(), neste, { merge: true });
+  lagerdata.lister = neste;
+}
+
+function opneLister() {
+  const l = listerForVisning();
+  opneModal("Lister", `
+    <p class="lead">Lista som varekortet bruker. Berre hovudkontoret legg til nye verdiar.</p>
+    <h3 class="mt-2">Lokasjonar</h3>
+    <p class="hint">${l.lokasjoner.map((x) => vindexT(x)).join(" · ")}</p>
+    <div class="knapperad"><input id="ny_lok" type="text" placeholder="Ny lokasjon">
+      <button class="btn btn-sm" id="lok_legg">Legg til</button></div>
+    <h3 class="mt-2">Einingar</h3>
+    <p class="hint">${l.enheter.map((x) => vindexT(x)).join(" · ")}</p>
+    <div class="knapperad"><input id="ny_enh" type="text" placeholder="Ny eining">
+      <button class="btn btn-sm" id="enh_legg">Legg til</button></div>
+    <h3 class="mt-2">Artikkelgrupper</h3>
+    <p class="hint">${l.grupper.map((g) => `${vindexT(g.nr)} ${vindexT(g.navn)}`).join(" · ")}</p>
+    <div class="knapperad"><input id="ny_grp_nr" type="text" placeholder="Nummer">
+      <input id="ny_grp_navn" type="text" placeholder="Navn">
+      <button class="btn btn-sm" id="grp_legg">Legg til</button></div>
+  `, `<button class="btn btn-ghost" id="lister_lukk">Lukk</button>`);
+
+  const lagreOg = async (fn) => {
+    try {
+      await fn();
+      opneLister();
+    } catch (e) {
+      melding("Fikk ikke lagret: " + (e && e.message ? e.message : e), "warn");
+    }
+  };
+  $("#lister_lukk").addEventListener("click", lukkModal);
+  $("#lok_legg").addEventListener("click", () => {
+    const r = vindexLeggTil(l.lokasjoner, $("#ny_lok").value);
+    if (r.feil) { melding(r.feil, "warn"); return; }
+    lagreOg(() => lagreListeverdi("lokasjoner", r.liste));
+  });
+  $("#enh_legg").addEventListener("click", () => {
+    const r = vindexLeggTil(l.enheter, $("#ny_enh").value.toUpperCase());
+    if (r.feil) { melding(r.feil, "warn"); return; }
+    lagreOg(() => lagreListeverdi("enheter", r.liste));
+  });
+  $("#grp_legg").addEventListener("click", () => {
+    const nr = $("#ny_grp_nr").value.trim();
+    const navn = $("#ny_grp_navn").value.trim();
+    if (!nr || !navn) { melding("Skriv inn både nummer og navn.", "warn"); return; }
+    if (l.grupper.some((g) => String(g.nr).toLowerCase() === nr.toLowerCase())) {
+      melding(`Gruppe ${nr} finst allereie.`, "warn");
+      return;
+    }
+    lagreOg(() => lagreListeverdi("grupper", [...l.grupper, { nr, navn }]));
+  });
+}
+
 function opneVare(artnr) {
   const ny = !artnr;
   const v = ny ? { enhet: "stk", lagervare: true } : (lagerdata.varer.find((x) => String(x.artnr) === String(artnr)) || {});
@@ -1396,8 +1480,8 @@ function opneVare(artnr) {
     <div class="feltrutenett">
       ${felt("vf_artnr", "Artikkelnummer", v.artnr || "", ny ? "" : "disabled")}
       ${felt("vf_benevning", "Benevning", v.benevning || "")}
-      ${felt("vf_lokasjon", "Lokasjon", v.lokasjon || "", 'list="vf_lokasjon_liste" autocomplete="off"')}
-      <datalist id="vf_lokasjon_liste">${lokasjonsnamn().map((n) => `<option value="${vindexT(n)}">`).join("")}</datalist>
+      <div class="field"><label for="vf_lokasjon">Lokasjon</label>
+        <select id="vf_lokasjon">${valgliste(listerForVisning().lokasjoner, v.lokasjon || "", "— ingen lokasjon —")}</select></div>
       ${felt("vf_leverandor", "Leverandør", v.leverandor || "")}
       ${felt("vf_nettovekt", "Nettovekt, kg per enhet", v.nettovekt || "", 'type="number" step="0.001" min="0"')}
       <div class="field"><label for="vf_kategori">Kategori</label>
@@ -1405,8 +1489,10 @@ function opneVare(artnr) {
           `<option${(v.kategori || "Salgsvare") === k ? " selected" : ""}>${k}</option>`).join("")}</select></div>
       ${felt("vf_hs6", "HS6 (seks siffer)", v.hs6 || "", 'inputmode="numeric" maxlength="6"')}
       ${felt("vf_opprinnelse", "Opprinnelse (NO, CN eller NO/CN)", v.opprinnelse || "", 'autocomplete="off"')}
-      ${felt("vf_gruppe", "Artikkelgruppe", v.gruppe || "")}
-      ${felt("vf_enhet", "Enhet", v.enhet || "stk")}
+      <div class="field"><label for="vf_gruppe">Artikkelgruppe</label>
+        <select id="vf_gruppe">${valgliste(listerForVisning().grupper.map((g) => ({ verdi: String(g.nr), tekst: `${g.nr} · ${g.navn}` })), String(v.gruppe || ""), "— ingen gruppe —")}</select></div>
+      <div class="field"><label for="vf_enhet">Enhet</label>
+        <select id="vf_enhet">${valgliste(listerForVisning().enheter, String(v.enhet || "STK"), null)}</select></div>
       ${felt("vf_veil", "Veiledende pris", v.veilPris || "", 'type="number" step="0.01"')}
       ${felt("vf_minste", "Minste beholdning", v.minste || "",
         `type="number" step="1" min="0" placeholder="forslag: ${vindexMinstelagerforslag(saldo)}"`)}
@@ -1512,14 +1598,14 @@ async function lagreVare(ny, gammal) {
 
   const vare = {
     benevning: $("#vf_benevning").value.trim(),
-    gruppe: $("#vf_gruppe").value.trim(),
-    enhet: $("#vf_enhet").value.trim() || "stk",
+    gruppe: $("#vf_gruppe").value,
+    enhet: $("#vf_enhet").value || "STK",
     veilPris: Number($("#vf_veil").value) || 0,
     minste: Number($("#vf_minste").value) || 0,
     lagervare: $("#vf_lagervare").checked,
     salgsvare: $("#vf_salgsvare").checked,
     leverandor: $("#vf_leverandor").value.trim(),
-    lokasjon: $("#vf_lokasjon").value.trim(),
+    lokasjon: $("#vf_lokasjon").value,
     kategori: $("#vf_kategori").value,
     hs6: hs6Inn,
     opprinnelse: oprInn,
@@ -2596,10 +2682,6 @@ async function kjorStrukturimport() {
 let lokasjontekst = "";
 
 /** Lokasjonane som står på varekorta, til forslag når ein skriv lokasjon. */
-function lokasjonsnamn() {
-  return [...new Set(lagerdata.varer.map((v) => v.lokasjon).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, "nb"));
-}
 
 /** Tittelen på utskrifta og nedlastinga. For beholdninga står dei valde lokasjonane med. */
 function lagertittel() {

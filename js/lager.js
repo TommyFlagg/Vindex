@@ -1837,3 +1837,59 @@ function vindexTollUtskrift(linjer, varer, valg = {}) {
     vareverdi: Math.round(varelinjer.reduce((n, l) => n + l.vareverdi, 0) * 10000) / 10000,
   };
 }
+
+// ===========================================================================
+// Lister for lokasjon, enhet og artikkelgruppe
+// ---------------------------------------------------------------------------
+// Listene ligg i settings/lister. Er dokumentet ikkje laga enno, blir standardlista
+// her brukt. Artiklar utan lokasjon forblir utan lokasjon: ingen blir sett automatisk.
+// Berre admin legg til nye verdiar.
+// ===========================================================================
+
+const VINDEX_LISTER_STANDARD = {
+  lokasjoner: ["1a2", "2box", "Emballasje", "Lager", "Lager 1", "Lager 2", "Lager 3",
+    "Lager inne", "Lager ute", "Seksjoner", "Stavik", "Vindex inne", "Vindex ute"],
+  enheter: ["STK", "M", "M2", "SET", "MM", "MIN"],
+  grupper: [
+    { nr: "1", navn: "Vindex-Gjerde" },
+    { nr: "2", navn: "Vindex Sprosser" },
+    { nr: "3", navn: "Vindex-Skodder" },
+    { nr: "4", navn: "Terrassegulv" },
+    { nr: "5", navn: "Varmepumpehus" },
+    { nr: "6", navn: "Belysning" },
+    { nr: "7", navn: "Espalier" },
+    { nr: "8", navn: "Tjenester" },
+    { nr: "9", navn: "Konteinere" },
+    { nr: "10", navn: "Monteringsmateriell Diverse" },
+    { nr: "13", navn: "Seksjonsgjerde" },
+    { nr: "14", navn: "Glass VGB" },
+    { nr: "15", navn: "Emballasje" },
+    { nr: "16", navn: "Ekstern Produksjon" },
+    { nr: "17", navn: "Skruer og fitting" },
+    { nr: "81", navn: "Selgermontert" },
+    { nr: "AVRUND", navn: "Øresavrunding" },
+  ],
+};
+
+/** Listene som gjeld: det som er lagra, eller standardlista der dokumentet manglar. */
+function vindexListerMed(lagret) {
+  const l = lagret || {};
+  return {
+    lokasjoner: Array.isArray(l.lokasjoner) ? l.lokasjoner : VINDEX_LISTER_STANDARD.lokasjoner,
+    enheter: Array.isArray(l.enheter) ? l.enheter : VINDEX_LISTER_STANDARD.enheter,
+    grupper: Array.isArray(l.grupper) ? l.grupper : VINDEX_LISTER_STANDARD.grupper,
+  };
+}
+
+/**
+ * Legg til ein verdi i ei liste. Tomme verdiar og verdiar som finst frå før (utan omsyn til
+ * store og små bokstavar) blir avviste, så lista ikkje får to skrivemåtar av same verdi.
+ */
+function vindexLeggTil(liste, verdi) {
+  const ny = String(verdi ?? "").trim();
+  if (!ny) return { liste, feil: "Skriv inn ein verdi." };
+  if ((liste || []).some((x) => String(x).trim().toLowerCase() === ny.toLowerCase())) {
+    return { liste, feil: `«${ny}» finst allereie.` };
+  }
+  return { liste: [...(liste || []), ny], feil: null };
+}
