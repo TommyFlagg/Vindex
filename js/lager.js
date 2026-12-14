@@ -1801,3 +1801,39 @@ function vindexForhandsvisImport(rader, varer) {
     .map((a) => ({ artnr: a, benevning: (vk[a] || {}).benevning || "" }));
   return { endringar, feil, ukjende, utanFil };
 }
+
+/**
+ * Alt som trengst for tollutskrifta av ei ordre: varelinjene med HS6, opprinnelse og nettovekt,
+ * tollradene og manglane. `valg` er opprinnelsen som er valt på ordrelinja for artiklar med
+ * «NO/CN». Vanleg utskrift av ordra blir ikkje endra av dette.
+ */
+function vindexTollUtskrift(linjer, varer, valg = {}) {
+  const vk = { ...vindexVarekart(varer) };
+  Object.entries(valg || {}).forEach(([artnr, opr]) => {
+    if (vk[artnr]) vk[artnr] = { ...vk[artnr], opprinnelse: String(opr).toUpperCase() };
+  });
+  const varelinjer = (linjer || [])
+    .filter((l) => (parseFloat(l.antall) || 0) > 0)
+    .map((l) => {
+      const artnr = String(l.kode ?? l.artnr ?? "");
+      const v = vk[artnr] || {};
+      const antall = parseFloat(l.antall) || 0;
+      return {
+        artnr,
+        navn: l.navn || v.benevning || "",
+        antall,
+        hs6: vindexHS6(v.hs6),
+        opprinnelse: String(v.opprinnelse || "").toUpperCase(),
+        nettovekt: vindexRund3(antall * (parseFloat(v.nettovekt) || 0)),
+        vareverdi: Math.round((parseFloat(l.pris) || 0) * antall * 10000) / 10000,
+      };
+    });
+  const { rader, mangler } = vindexTollRader(linjer, vk);
+  return {
+    linjer: varelinjer,
+    rader,
+    mangler,
+    netto: vindexRund3(rader.reduce((n, r) => n + r.nettovekt, 0)),
+    vareverdi: Math.round(varelinjer.reduce((n, l) => n + l.vareverdi, 0) * 10000) / 10000,
+  };
+}

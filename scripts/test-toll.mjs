@@ -4,8 +4,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const kjelde = fs.readFileSync("js/lager.js", "utf8").replace(/^export /gm, "");
-const { hs6, rader, fordel, lesVinpro, forhandsvis } = vm.runInNewContext(
-  kjelde + ";({ hs6: vindexHS6, rader: vindexTollRader, fordel: vindexFordelBrutto, lesVinpro: vindexLesVinpro, forhandsvis: vindexForhandsvisImport })",
+const { hs6, rader, fordel, lesVinpro, forhandsvis, utskrift } = vm.runInNewContext(
+  kjelde + ";({ hs6: vindexHS6, rader: vindexTollRader, fordel: vindexFordelBrutto, lesVinpro: vindexLesVinpro, forhandsvis: vindexForhandsvisImport, utskrift: vindexTollUtskrift })",
   { console }
 );
 
@@ -143,6 +143,31 @@ console.log("FORHÅNDSVISNING (SKRIV INGENTING)");
   const r0 = lesVinpro([OVERSKRIFT, "7359\tA01\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\t\t"].join("\n"));
   const f = forhandsvis(r0, varer);
   p("nettovekt som står i Vindex blir ikkje tatt bort", "nettovekt" in f.endringar.find((x) => x.artnr === "7359").endra, false);
+}
+
+console.log("UTSKRIFT AV TOLLOPPLYSNINGAR");
+{
+  const v = [
+    { artnr: "7359", benevning: "A01 stolpefot", hs6: "731815", opprinnelse: "NO", nettovekt: 3.5 },
+    { artnr: "7215", benevning: "Alu-H", hs6: "760429", opprinnelse: "NO/CN", nettovekt: 1.2 },
+    { artnr: "6000", benevning: "Kabel", hs6: "854449", opprinnelse: "CN" },
+  ];
+  const linjer = [
+    { kode: "7359", antall: 2, pris: 100, navn: "A01 stolpefot" },
+    { kode: "7215", antall: 3, pris: 50, navn: "Alu-H" },
+  ];
+  const u0 = utskrift(linjer, v, {});
+  p("NO/CN uten valg gir mangel", u0.mangler.map((m) => m.arsak), ["velg opprinnelse (NO/CN) på ordrelinja"]);
+  const u1 = utskrift(linjer, v, { "7215": "CN" });
+  p("valt CN fjernar mangelen", u1.mangler, []);
+  p("valt CN gir tollrad på HS6 og CN", u1.rader.map((r) => `${r.hs6}|${r.opprinnelse}`).sort(), ["731815|NO", "760429|CN"]);
+  p("nettovekt: 2×3,5 + 3×1,2 = 10,6", u1.netto, 10.6);
+  p("vareverdi: 200 + 150 = 350", u1.vareverdi, 350);
+  p("varelinjene har HS6 og opprinnelse", u1.linjer.map((l) => [l.artnr, l.hs6, l.opprinnelse]), [["7359", "731815", "NO"], ["7215", "760429", "CN"]]);
+  const u2 = utskrift([{ kode: "6000", antall: 1, pris: 10 }], v, {});
+  p("manglande nettovekt blir vist på utskrifta", u2.mangler.map((m) => m.arsak), ["mangler nettovekt"]);
+  const u3 = utskrift([{ kode: "7359", antall: 1, pris: 10 }], v, { "7359": "CN" });
+  p("valt land overstyrer landet som står i fila", u3.linjer[0].opprinnelse, "CN");
 }
 
 console.log(`\n${ok} testar OK` + (feil ? `, ${feil} FEILA` : ", ingen feil"));
