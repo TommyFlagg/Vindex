@@ -46,6 +46,10 @@ let visAlle = false;
 // ingen beholdning, og dei er ikkje det folk leitar etter når dei opnar
 // varelista. Dei er framleis eitt klikk unna.
 let berreLagervarer = true;
+// Lokasjonsfilteret i varelista. "" er alle, "__uten__" er artiklar utan lokasjon,
+// elles namnet på ein lokasjon. Same reglar som Beholdning: ein artikkel står på
+// dei lokasjonane vindexStader gir.
+let lokfilter = "";
 
 // ---------------------------------------------------------------------------
 // Henting
@@ -307,9 +311,13 @@ function trefflista() {
   // Filteret gjeld lista, ikkje søket. Søkjer du på eit artikkelnummer som
   // ikkje er lagervare, skal du finne det — elles er svaret «finst ikkje»,
   // og det er feil svar.
-  const grunnlag = berreLagervarer && !t
+  const grunnlag0 = berreLagervarer && !t
     ? lagerdata.varer.filter((v) => v.lagervare !== false)
     : lagerdata.varer;
+  const grunnlag = lokfilter
+    ? grunnlag0.filter((v) => vindexStader(v, vindexSaldoPerLokasjon(lagerdata.poster, v.artnr))
+        .includes(lokfilter === "__uten__" ? "" : lokfilter))
+    : grunnlag0;
   if (!t) return grunnlag;
   return grunnlag.filter(
     (v) => String(v.artnr).toLowerCase().includes(t)
@@ -339,6 +347,15 @@ function teiknVarer(el) {
       <label class="hakelinje mt-1"><input type="checkbox" id="berreLager"
         ${berreLagervarer ? "checked" : ""}> Vis kun lagervarer
         <span class="hint">— arbeid, frakt og montering er skjult. Søk finner dem uansett.</span></label>
+      <div class="knapperad mt-1">
+        <label>Lokasjon
+          <select id="lagerLok">
+            <option value="">Alle lokasjoner</option>
+            <option value="__uten__"${lokfilter === "__uten__" ? " selected" : ""}>Uten lokasjon</option>
+            ${listerForVisning().lokasjoner.map((l) =>
+              `<option value="${vindexT(l)}"${l === lokfilter ? " selected" : ""}>${vindexT(l)}</option>`).join("")}
+          </select></label>
+      </div>
       <p class="hint mt-1"><strong>${tal(lagerdata.varer.length)} artikler i registeret</strong>${
         sok.trim() ? ` · ${tal(treff.length)} treff på søket`
           : berreLagervarer ? ` · ${tal(treff.length)} er lagervarer` : ""}.
@@ -369,6 +386,11 @@ function teiknVarer(el) {
   });
   $("#berreLager").addEventListener("change", (e) => {
     berreLagervarer = e.target.checked;
+    teiknVarer(el);
+  });
+  $("#lagerLok").addEventListener("change", (e) => {
+    lokfilter = e.target.value;
+    visAlle = false;
     teiknVarer(el);
   });
   const alleKnapp = $("#visAlleVarer");
