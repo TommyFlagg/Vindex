@@ -1847,7 +1847,7 @@ function vindexTollUtskrift(linjer, varer, valg = {}) {
 // ===========================================================================
 
 const VINDEX_LISTER_STANDARD = {
-  lokasjoner: ["1a2", "2box", "Emballasje", "Lager", "Lager 1", "Lager 2", "Lager 3",
+  lokasjoner: ["1a2", "2box", "Embalasje", "Lager", "Lager 1", "Lager 2", "Lager 3",
     "Lager inne", "Lager ute", "Seksjoner", "Stavik", "Vindex inne", "Vindex ute"],
   enheter: ["STK", "M", "M2", "SET", "MM", "MIN"],
   grupper: [

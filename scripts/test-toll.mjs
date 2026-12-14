@@ -174,8 +174,8 @@ console.log("LISTER: LOKASJON, ENHET OG GRUPPE");
 {
   const std = lister(null);
   p("uten lagra liste brukes standardlista", std.lokasjoner.length, 13);
-  p("«Emballasje» står på lokasjonslista", std.lokasjoner.includes("Emballasje"), true);
-  p("«Embalasje» står ikkje på lista", std.lokasjoner.includes("Embalasje"), false);
+  p("«Embalasje» står på lokasjonslista", std.lokasjoner.includes("Embalasje"), true);
+  p("«Emballasje» står ikkje på lista", std.lokasjoner.includes("Emballasje"), false);
   p("enhetene er STK, M, M2, SET, MM, MIN", std.enheter, ["STK", "M", "M2", "SET", "MM", "MIN"]);
   p("grupper har nummer og navn", std.grupper[0], { nr: "1", navn: "Vindex-Gjerde" });
   const lagra = lister({ lokasjoner: ["Lager 1"], enheter: ["STK"], grupper: [{ nr: "1", navn: "Gjerde" }] });
