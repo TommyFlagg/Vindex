@@ -1613,3 +1613,283 @@ function vindexStrukturTilVare(struktur) {
     ),
   };
 }
+
+// ===========================================================================
+// Tollopplysningar og transportvekt
+// ---------------------------------------------------------------------------
+// HS6, opprinnelse og kategori ligg på kvar artikkel. Kjelda er Magnus sin
+// Excel-fil, fanen «VinPro importutkast». Nettovekt blir registrert på artikkelen
+// per salgsenhet, og bruttovekta kjem ved pakking. Ein artikkel med opprinnelse
+// «NO/CN» må få valt landet på ordrelinja før tollopplysningane kan reknast.
+//
+// Dette er rekneregler og inndatakontroll. Kva HS-nummer som er rett, må Tolletaten
+// eller Bring stadfeste. Det blir aldri gjetta her.
+// ===========================================================================
+
+/** Kategoriane frå Excel-fila, i same skrivemåte. */
+const VINDEX_KATEGORIAR = ["Salgsvare", "Produksjon", "Pris/justering", "Emballasje", "Tjeneste", "Annet", "Intern"];
+
+/** Dei seks første sifra i HS-nummeret. Transportøren og tollen treng ikkje meir. */
+function vindexHS6(hs8) {
+  const siffer = String(hs8 ?? "").replace(/\D/g, "");
+  return siffer.length >= 6 ? siffer.slice(0, 6) : "";
+}
+
+const vindexRund3 = (n) => Math.round(n * 1000) / 1000;
+
+/** Artiklane som kart, uansett om varelista er ei liste eller eit objekt. */
+function vindexVarekart(varer) {
+  return Array.isArray(varer)
+    ? Object.fromEntries(varer.map((v) => [String(v.artnr), v]))
+    : (varer || {});
+}
+
+/**
+ * Tollrader for ei ordre: linjene grupperte på HS6 og opprinnelse.
+ *
+ * Ei linje som ikkje kan teljast, blir ikkje hoppa over stille. Ho kjem i `mangler`
+ * med grunnen. Ein sending med vekt som ser rett ut men manglar ei linje, er verre
+ * enn ein sending som blir stoppa.
+ */
+function vindexTollRader(linjer, varer) {
+  const vk = vindexVarekart(varer);
+  const grupper = {};
+  const mangler = [];
+  (linjer || []).forEach((l) => {
+    const artnr = String(l.kode ?? l.artnr ?? "");
+    const antall = parseFloat(l.antall) || 0;
+    if (!antall) return;
+    const v = vk[artnr];
+    if (!v) { mangler.push({ artnr, benevning: "", arsak: "finst ikkje i varelista" }); return; }
+    const benevning = v.benevning || "";
+    const hs6 = vindexHS6(v.hs6);
+    const opr = String(v.opprinnelse || "").trim().toUpperCase();
+    const nettovekt = parseFloat(v.nettovekt);
+    if (!hs6) { mangler.push({ artnr, benevning, arsak: "mangler HS6" }); return; }
+    if (!opr) { mangler.push({ artnr, benevning, arsak: "mangler opprinnelse" }); return; }
+    if (opr.includes("/")) { mangler.push({ artnr, benevning, arsak: `velg opprinnelse (${opr}) på ordrelinja` }); return; }
+    if (!(nettovekt > 0)) { mangler.push({ artnr, benevning, arsak: "mangler nettovekt" }); return; }
+    const nokkel = `${hs6}|${opr}`;
+    const g = grupper[nokkel] = grupper[nokkel] || { hs6, opprinnelse: opr, nettovekt: 0, vareverdi: 0, artiklar: [] };
+    g.nettovekt += antall * nettovekt;
+    g.vareverdi += parseFloat(l.vareverdi) || 0;
+    if (!g.artiklar.includes(artnr)) g.artiklar.push(artnr);
+  });
+  const rader = Object.values(grupper).map((g) => ({
+    ...g,
+    nettovekt: vindexRund3(g.nettovekt),
+    vareverdi: Math.round(g.vareverdi * 10000) / 10000,
+  }));
+  return { rader, mangler };
+}
+
+/**
+ * Fordeler bruttovekta på tollradene. Emballasjen (brutto minus netto) blir fordelt etter
+ * nettovekt, så ei rad med dobbel nettovekt får dobbel emballasje. Summen blir alltid lik
+ * bruttovekta, sidan siste rad tek det som er att etter avrundinga.
+ *
+ * Om fordelinga godtek transportøren ved blanda paller, må sjekkast mot Brings krav.
+ */
+function vindexFordelBrutto(rader, brutto) {
+  const b = parseFloat(brutto) || 0;
+  if (!rader || !rader.length) return { rader: [], feil: "Ingen tollrader å fordele på." };
+  const netto = rader.reduce((n, r) => n + r.nettovekt, 0);
+  if (!(netto > 0)) return { rader: rader.map((r) => ({ ...r, bruttovekt: 0 })), feil: "Nettovekta er null." };
+  if (b < netto) {
+    return {
+      rader: rader.map((r) => ({ ...r, bruttovekt: 0 })),
+      feil: `Bruttovekta (${vindexRund3(b)} kg) er mindre enn nettovekta (${vindexRund3(netto)} kg).`,
+    };
+  }
+  const emballasje = b - netto;
+  let sum = 0;
+  const ut = rader.map((r, i) => {
+    const bv = i === rader.length - 1
+      ? vindexRund3(b - sum)
+      : vindexRund3(r.nettovekt + (emballasje * r.nettovekt) / netto);
+    sum += bv;
+    return { ...r, bruttovekt: bv };
+  });
+  return { rader: ut, feil: null };
+}
+
+// -- Import fra VinPro-fanen i Magnus sin Excel -----------------------------------
+// Limt inn som tekst, med tabulator mellom kolonnene (slik Excel kopierer). Kolonnene blir
+// funne på overskrifta. Manglar overskrifta, blir rekkjefølgja i fanen brukt.
+
+const VINDEX_VINPRO_KOLONNAR = [
+  "Vindex art.nr.", "Varenavn", "Salgsenhet", "Type", "HS6", "OPPRINNELSE ISO2",
+  "Importklar HS+land?", "Nettovekt (valgfri)", "Vektmodell (valgfri)", "Tollvarebeskrivelse (forslag)",
+];
+
+/** Tekst frå Excel om til rader. Kvar rad får `feil` når noko ikkje kan brukast. */
+function vindexLesVinpro(tekst) {
+  const linjer = String(tekst || "").split(/\r?\n/).filter((l) => l.trim() !== "");
+  if (!linjer.length) return [];
+  const del = (l) => (l.includes("\t") ? l.split("\t") : l.split(";")).map((c) => c.trim());
+  let kol = VINDEX_VINPRO_KOLONNAR;
+  let start = 0;
+  const forste = del(linjer[0]);
+  if (forste.some((c) => c === "Vindex art.nr.")) {
+    kol = forste;
+    start = 1;
+  }
+  const pos = (navn) => kol.indexOf(navn);
+  return linjer.slice(start).map((linje) => {
+    const c = del(linje);
+    const felt = (navn) => (pos(navn) >= 0 ? (c[pos(navn)] ?? "") : "");
+    const artnr = felt("Vindex art.nr.").replace(/\s+/g, "");
+    const rad = {
+      artnr,
+      benevning: felt("Varenavn"),
+      enhet: felt("Salgsenhet"),
+      kategori: felt("Type"),
+      hs6: felt("HS6").replace(/\s+/g, ""),
+      opprinnelse: felt("OPPRINNELSE ISO2").toUpperCase(),
+      importklar: felt("Importklar HS+land?"),
+      nettovekt: felt("Nettovekt (valgfri)").replace(",", "."),
+      vektmodell: felt("Vektmodell (valgfri)"),
+      tollbeskrivelse: felt("Tollvarebeskrivelse (forslag)"),
+    };
+    const feil = [];
+    if (!artnr) feil.push("manglar artikkelnummer");
+    if (rad.kategori && !VINDEX_KATEGORIAR.includes(rad.kategori)) feil.push(`ukjend type «${rad.kategori}»`);
+    if (rad.hs6 && !/^\d{6}$/.test(rad.hs6)) feil.push("HS6 må ha seks siffer");
+    if (rad.opprinnelse && !/^[A-Z]{2}(\/[A-Z]{2})?$/.test(rad.opprinnelse)) feil.push("opprinnelse må vere landkode, til dømes NO eller NO/CN");
+    if (rad.nettovekt !== "" && !(parseFloat(rad.nettovekt) >= 0)) feil.push("nettovekta er ikkje eit tal");
+    return { ...rad, nettovekt: rad.nettovekt === "" ? null : parseFloat(rad.nettovekt), feil };
+  });
+}
+
+/**
+ * Førehandsvisninga av importen. Ingen data blir skrivne her.
+ *
+ * Felt som er tomme i Excel, blir ikkje overskrivne. Ein nettovekt som er skriven inn
+ * i Vindex, blir då ståande, sjølv om Excel-fila ikkje har tal for han.
+ */
+function vindexForhandsvisImport(rader, varer) {
+  const vk = vindexVarekart(varer);
+  const endringar = [];
+  const feil = [];
+  const ukjende = [];
+  const sett = new Set();
+  (rader || []).forEach((r) => {
+    if (!r.artnr) return;
+    if (sett.has(r.artnr)) { feil.push({ artnr: r.artnr, feil: ["står to gonger i limt tekst"] }); return; }
+    sett.add(r.artnr);
+    if (r.feil && r.feil.length) { feil.push({ artnr: r.artnr, feil: r.feil }); return; }
+    const v = vk[r.artnr];
+    if (!v) { ukjende.push({ artnr: r.artnr, benevning: r.benevning }); return; }
+    const nye = {
+      kategori: r.kategori,
+      hs6: r.hs6,
+      opprinnelse: r.opprinnelse,
+      nettovekt: r.nettovekt,
+      vektmodell: r.vektmodell,
+      tollbeskrivelse: r.tollbeskrivelse,
+    };
+    const endra = {};
+    Object.entries(nye).forEach(([felt, ny]) => {
+      if (ny === "" || ny === null || ny === undefined) return;
+      const gammal = v[felt] ?? "";
+      if (String(gammal) !== String(ny)) endra[felt] = { fra: gammal, til: ny };
+    });
+    if (Object.keys(endra).length) endringar.push({ artnr: r.artnr, benevning: v.benevning || "", endra });
+  });
+  const utanFil = Object.keys(vk)
+    .filter((a) => !sett.has(a))
+    .map((a) => ({ artnr: a, benevning: (vk[a] || {}).benevning || "" }));
+  return { endringar, feil, ukjende, utanFil };
+}
+
+/**
+ * Alt som trengst for tollutskrifta av ei ordre: varelinjene med HS6, opprinnelse og nettovekt,
+ * tollradene og manglane. `valg` er opprinnelsen som er valt på ordrelinja for artiklar med
+ * «NO/CN». Vanleg utskrift av ordra blir ikkje endra av dette.
+ */
+function vindexTollUtskrift(linjer, varer, valg = {}) {
+  const vk = { ...vindexVarekart(varer) };
+  Object.entries(valg || {}).forEach(([artnr, opr]) => {
+    if (vk[artnr]) vk[artnr] = { ...vk[artnr], opprinnelse: String(opr).toUpperCase() };
+  });
+  const varelinjer = (linjer || [])
+    .filter((l) => (parseFloat(l.antall) || 0) > 0)
+    .map((l) => {
+      const artnr = String(l.kode ?? l.artnr ?? "");
+      const v = vk[artnr] || {};
+      const antall = parseFloat(l.antall) || 0;
+      return {
+        artnr,
+        navn: l.navn || v.benevning || "",
+        antall,
+        hs6: vindexHS6(v.hs6),
+        opprinnelse: String(v.opprinnelse || "").toUpperCase(),
+        nettovekt: vindexRund3(antall * (parseFloat(v.nettovekt) || 0)),
+        vareverdi: Math.round((parseFloat(l.pris) || 0) * antall * 10000) / 10000,
+      };
+    });
+  const { rader, mangler } = vindexTollRader(linjer, vk);
+  return {
+    linjer: varelinjer,
+    rader,
+    mangler,
+    netto: vindexRund3(rader.reduce((n, r) => n + r.nettovekt, 0)),
+    vareverdi: Math.round(varelinjer.reduce((n, l) => n + l.vareverdi, 0) * 10000) / 10000,
+  };
+}
+
+// ===========================================================================
+// Lister for lokasjon, enhet og artikkelgruppe
+// ---------------------------------------------------------------------------
+// Listene ligg i settings/lister. Er dokumentet ikkje laga enno, blir standardlista
+// her brukt. Artiklar utan lokasjon forblir utan lokasjon: ingen blir sett automatisk.
+// Berre admin legg til nye verdiar.
+// ===========================================================================
+
+const VINDEX_LISTER_STANDARD = {
+  lokasjoner: ["1a2", "2box", "Embalasje", "Lager", "Lager 1", "Lager 2", "Lager 3",
+    "Lager inne", "Lager ute", "Seksjoner", "Stavik", "Vindex inne", "Vindex ute"],
+  enheter: ["STK", "M", "M2", "SET", "MM", "MIN"],
+  grupper: [
+    { nr: "1", navn: "Vindex-Gjerde" },
+    { nr: "2", navn: "Vindex Sprosser" },
+    { nr: "3", navn: "Vindex-Skodder" },
+    { nr: "4", navn: "Terrassegulv" },
+    { nr: "5", navn: "Varmepumpehus" },
+    { nr: "6", navn: "Belysning" },
+    { nr: "7", navn: "Espalier" },
+    { nr: "8", navn: "Tjenester" },
+    { nr: "9", navn: "Konteinere" },
+    { nr: "10", navn: "Monteringsmateriell Diverse" },
+    { nr: "13", navn: "Seksjonsgjerde" },
+    { nr: "14", navn: "Glass VGB" },
+    { nr: "15", navn: "Emballasje" },
+    { nr: "16", navn: "Ekstern Produksjon" },
+    { nr: "17", navn: "Skruer og fitting" },
+    { nr: "81", navn: "Selgermontert" },
+    { nr: "AVRUND", navn: "Øresavrunding" },
+  ],
+};
+
+/** Listene som gjeld: det som er lagra, eller standardlista der dokumentet manglar. */
+function vindexListerMed(lagret) {
+  const l = lagret || {};
+  return {
+    lokasjoner: Array.isArray(l.lokasjoner) ? l.lokasjoner : VINDEX_LISTER_STANDARD.lokasjoner,
+    enheter: Array.isArray(l.enheter) ? l.enheter : VINDEX_LISTER_STANDARD.enheter,
+    grupper: Array.isArray(l.grupper) ? l.grupper : VINDEX_LISTER_STANDARD.grupper,
+  };
+}
+
+/**
+ * Legg til ein verdi i ei liste. Tomme verdiar og verdiar som finst frå før (utan omsyn til
+ * store og små bokstavar) blir avviste, så lista ikkje får to skrivemåtar av same verdi.
+ */
+function vindexLeggTil(liste, verdi) {
+  const ny = String(verdi ?? "").trim();
+  if (!ny) return { liste, feil: "Skriv inn ein verdi." };
+  if ((liste || []).some((x) => String(x).trim().toLowerCase() === ny.toLowerCase())) {
+    return { liste, feil: `«${ny}» finst allereie.` };
+  }
+  return { liste: [...(liste || []), ny], feil: null };
+}

@@ -13,10 +13,10 @@
 
 import {
   $, $$, app, fb, settTeiknar, settOppstart, visDemohint,
-  datoTekst, melding, opneModal, lukkModal, skrivUtDel} from "./verktoy-felles.js?v=9079c0f3";
-import { eksportValg, kopleEksport } from "./eksport.js?v=db485cc8";
-import { lastKundar, teiknKundar, kundedata } from "./kunderegister.js?v=75c00af5";
-import { lastVarsel, teiknVarselboks, varseldata } from "./varselboks.js?v=09d5603d";
+  datoTekst, melding, opneModal, lukkModal, skrivUtDel} from "./verktoy-felles.js?v=93b2f77f";
+import { eksportValg, kopleEksport } from "./eksport.js?v=0ced3372";
+import { lastKundar, teiknKundar, kundedata } from "./kunderegister.js?v=8fe6ff09";
+import { lastVarsel, teiknVarselboks, varseldata } from "./varselboks.js?v=1a76718b";
 
 settTeiknar(() => teiknAlt());
 settOppstart(() => visPanel(), { roller: ["ordre", "admin"] });
@@ -248,9 +248,12 @@ function opneOrdrekort(id) {
   `, `${spm && spm.status === "ope"
         ? `<button class="btn btn-ghost" id="ok_lukkSpm">Spørsmålet er avklart</button>`
         : `<button class="btn btn-ghost" id="ok_spm">Spørsmål til ordren</button>`}
+      ${o.linjer && o.linjer.length ? '<button class="btn btn-ghost" id="ok_toll">Tollutskrift</button>' : ""}
       <button class="btn btn-ghost" id="ok_lukk">Lukk</button>`);
 
   $("#ok_lukk").addEventListener("click", lukkModal);
+  const tollknapp = $("#ok_toll");
+  if (tollknapp) tollknapp.addEventListener("click", () => opneTollutskrift(o));
   const spmKnapp = $("#ok_spm");
   if (spmKnapp) spmKnapp.addEventListener("click", () => opneSporsmaal(o));
   const avklar = $("#ok_lukkSpm");
@@ -282,6 +285,112 @@ const S24_LAAS_MS = 10 * 60 * 1000;
  * ikkje summen av linjene lik det kunden skal betale. Då blir fakturaen ikkje
  * laga automatisk, og det må gjerast i Finago.
  */
+// -- Utskrift med tollopplysningar --------------------------------------------------
+// Ei eiga utskrift for ordrer som skal sendast med transport. Den vanlege utskrifta blir
+// ikkje endra. Opprinnelsen for artiklar med «NO/CN» blir valt her. Valet blir ikkje lagra
+// på ordra ennå, så det må gjerast på nytt når utskrifta blir laga. Utskrifta blir ikkje
+// laga før alle linjene kan reknast ut.
+
+async function opneTollutskrift(o) {
+  let varer = {};
+  try {
+    const snap = await fb.getDocs(fb.varerCol());
+    snap.docs.forEach((d) => (varer[d.id] = { artnr: d.id, ...d.data() }));
+  } catch (e) {
+    melding("Fikk ikke lest varelista: " + (e && e.message ? e.message : e), "warn");
+    return;
+  }
+  const k = o.kunde || {};
+  const valg = {};
+  const vekt = (n) => (Number(n) || 0).toLocaleString("nb-NO", { maximumFractionDigits: 3 });
+
+  const hent = () => {
+    const u = vindexTollUtskrift(o.linjer, varer, valg);
+    const brutto = parseFloat($("#tu_brutto").value) || 0;
+    const kolli = parseInt($("#tu_kolli").value, 10) || 0;
+    const f = u.rader.length ? vindexFordelBrutto(u.rader, brutto) : { rader: [], feil: "Ingen tollrader." };
+    return { u, brutto, kolli, f };
+  };
+
+  const oppdater = () => {
+    const { u, brutto, kolli, f } = hent();
+    $("#tu_linjer").innerHTML = u.linjer.map((l) => {
+      const raa = String((varer[l.artnr] || {}).opprinnelse || "");
+      const celle = raa.includes("/")
+        ? `<select data-opr="${vindexT(l.artnr)}"><option value="">velg</option>
+            <option value="NO"${valg[l.artnr] === "NO" ? " selected" : ""}>NO</option>
+            <option value="CN"${valg[l.artnr] === "CN" ? " selected" : ""}>CN</option></select>`
+        : vindexT(l.opprinnelse || "—");
+      return `<tr><td>${vindexT(l.artnr)}</td><td>${vindexT(l.navn)}</td>
+        <td class="hgr">${vekt(l.antall)}</td><td>${vindexT(l.hs6 || "—")}</td><td>${celle}</td></tr>`;
+    }).join("");
+    $$("[data-opr]").forEach((s) => s.addEventListener("change", () => {
+      valg[s.dataset.opr] = s.value;
+      oppdater();
+    }));
+    $("#tu_mangler").innerHTML = u.mangler.length
+      ? `<div class="notice notice-warn mt-2"><strong>Utskrifta kan ikkje lagast før dette er i orden:</strong><ul>${u.mangler.map((m) =>
+          `<li><code>${vindexT(m.artnr)}</code> ${vindexT(m.benevning)}: ${vindexT(m.arsak)}</li>`).join("")}</ul></div>`
+      : "";
+    $("#tu_sum").innerHTML = `<p class="hint">Samla nettovekt <strong>${vekt(u.netto)} kg</strong> · vareverdi
+      <strong>${kr(u.vareverdi)}</strong>${f.feil ? ` · <span class="tag tag-bad">${vindexT(f.feil)}</span>` : ""}</p>`;
+    const klar = !u.mangler.length && u.rader.length > 0 && brutto > 0 && kolli > 0 && !f.feil;
+    $("#tu_skriv").disabled = !klar;
+  };
+
+  opneModal(`Tollutskrift · ${o.id}`, `
+    <p class="lead">For ordrer som skal sendes med transport. Nettovekt og HS6 kommer fra artiklene.
+      Ved «NO/CN» må du velge landet her, før utskrifta kan lages.</p>
+    <table class="tabell"><thead><tr><th>Art.nr</th><th>Beskrivelse</th><th class="hgr">Antall</th>
+      <th>HS6</th><th>Opprinnelse</th></tr></thead><tbody id="tu_linjer"></tbody></table>
+    <div class="field mt-2"><label for="tu_kolli">Antall kolli (paller)</label>
+      <input id="tu_kolli" type="number" min="1" step="1"></div>
+    <div class="field"><label for="tu_brutto">Samla bruttovekt, kg</label>
+      <input id="tu_brutto" type="number" min="0" step="0.001"></div>
+    <div id="tu_mangler"></div>
+    <div id="tu_sum"></div>
+  `, `<button class="btn" id="tu_skriv" disabled>Skriv ut</button>
+      <button class="btn btn-ghost" id="tu_lukk">Lukk</button>`);
+
+  $("#tu_kolli").addEventListener("input", oppdater);
+  $("#tu_brutto").addEventListener("input", oppdater);
+  $("#tu_lukk").addEventListener("click", lukkModal);
+  $("#tu_skriv").addEventListener("click", () => {
+    const { u, brutto, kolli, f } = hent();
+    skrivUtDel(
+      tollutskriftEl(o, k, u, f, kolli, brutto, vekt),
+      "Ordrebekreftelse med tollopplysninger",
+      `${o.id} · ${datoTekst(o.opprettet)}`
+    );
+  });
+  oppdater();
+}
+
+/** Sjølve utskrifta: varelinjene, tollradene med brutto, og kolli og vekt samla. */
+function tollutskriftEl(o, k, u, f, kolli, brutto, vekt) {
+  const el = document.createElement("div");
+  el.innerHTML = `
+    <p><strong>Kunde:</strong> ${vindexT(k.navn || "—")}<br>
+      <strong>Levering:</strong> ${vindexT([k.adresse, k.postnr, k.poststed].filter(Boolean).join(", ") || "—")}</p>
+    <h3>Varelinjer</h3>
+    <table class="tabell"><thead><tr><th>Art.nr</th><th>Beskrivelse</th><th class="hgr">Antall</th>
+      <th>HS6</th><th>Opprinnelse</th><th class="hgr">Nettovekt kg</th></tr></thead><tbody>
+      ${u.linjer.map((l) => `<tr><td>${vindexT(l.artnr)}</td><td>${vindexT(l.navn)}</td>
+        <td class="hgr">${vekt(l.antall)}</td><td>${vindexT(l.hs6)}</td><td>${vindexT(l.opprinnelse)}</td>
+        <td class="hgr">${vekt(l.nettovekt)}</td></tr>`).join("")}
+    </tbody></table>
+    <h3>Tollvarelinjer</h3>
+    <table class="tabell"><thead><tr><th>HS6</th><th>Opprinnelse</th><th class="hgr">Nettovekt kg</th>
+      <th class="hgr">Bruttovekt kg</th><th class="hgr">Vareverdi</th></tr></thead><tbody>
+      ${f.rader.map((r) => `<tr><td>${vindexT(r.hs6)}</td><td>${vindexT(r.opprinnelse)}</td>
+        <td class="hgr">${vekt(r.nettovekt)}</td><td class="hgr">${vekt(r.bruttovekt)}</td>
+        <td class="hgr">${kr(r.vareverdi)}</td></tr>`).join("")}
+    </tbody></table>
+    <p><strong>Kolli:</strong> ${kolli} · <strong>Samla nettovekt:</strong> ${vekt(u.netto)} kg ·
+      <strong>Samla bruttovekt:</strong> ${vekt(brutto)} kg</p>`;
+  return el;
+}
+
 function s24Oppsett(o) {
   const grunner = [];
   let linjer = [];
