@@ -1727,11 +1727,15 @@ function vindexLesVinpro(tekst) {
   const linjer = String(tekst || "").split(/\r?\n/).filter((l) => l.trim() !== "");
   if (!linjer.length) return [];
   const del = (l) => (l.includes("\t") ? l.split("\t") : l.split(";")).map((c) => c.trim());
+  // Overskrifta blir kjend att sjølv om mellomrom, punktum eller store/små bokstavar er
+  // ulike (til dømes «Vindexart.nr.»). Kvar kjend overskrift blir sett til sitt eige namn.
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9æøå]/g, "");
+  const kanonisk = (c) => VINDEX_VINPRO_KOLONNAR.find((k) => norm(k) === norm(c)) || c;
   let kol = VINDEX_VINPRO_KOLONNAR;
   let start = 0;
   const forste = del(linjer[0]);
-  if (forste.some((c) => c === "Vindex art.nr.")) {
-    kol = forste;
+  if (forste.some((c) => norm(c) === norm("Vindex art.nr."))) {
+    kol = forste.map(kanonisk);
     start = 1;
   }
   const pos = (navn) => kol.indexOf(navn);

@@ -121,6 +121,13 @@ console.log("LESING AV VINPRO-FANEN");
 {
   p("tom tekst gir ingen rader", lesVinpro("   \n  "), []);
 }
+{
+  // Excel-fila har «Vindexart.nr.» (utan mellomrom). Overskrifta skal gjenkjennast,
+  // og ikkje bli lesen som ei vare med type «Type».
+  const r = lesVinpro(OVERSKRIFT.replace("Vindex art.nr.", "Vindexart.nr.") + "\n" + "7359\tA01\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\t\t");
+  p("overskrift med «Vindexart.nr.» blir gjenkjend", r.length, 1);
+  p("… og kolonnene blir funne", [r[0].artnr, r[0].hs6, r[0].opprinnelse, r[0].feil], ["7359", "731815", "NO", []]);
+}
 
 console.log("FORHÅNDSVISNING (SKRIV INGENTING)");
 {
