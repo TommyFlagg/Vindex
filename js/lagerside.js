@@ -13,8 +13,8 @@
 
 import {
   $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel,
-} from "./verktoy-felles.js?v=f6abcde9";
-import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=fae3414b";
+} from "./verktoy-felles.js?v=9079c0f3";
+import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=db485cc8";
 
 // Alt som er henta, samla ein stad. Fyllast i lastLager og lesast av resten.
 const VINDEX_KOSTFAKTORDOK = "_kostfaktor";
@@ -150,15 +150,6 @@ export async function lastLager() {
     lagerdata.arskurs = {};
     lagerdata.valutaLogg = [];
     lagerdata.kostdataFeil = true;
-  }
-  // Tollregisteret skal ikke stoppe lagerarbeidet. Feiler lesingen, får varekortet en melding om det.
-  try {
-    const tt = await fb.getDocs(fb.tolltypeCol());
-    lagerdata.tolltyper = tt.docs.map((d) => ({ id: d.id, ...d.data() }));
-    lagerdata.tolltypeFeil = false;
-  } catch (e) {
-    lagerdata.tolltyper = [];
-    lagerdata.tolltypeFeil = true;
   }
   // Varsla blir sjekka når hovudkontoret opnar lageret. Dei treng ingen
   // tenar: den som kan bestille er den som er her.
@@ -332,7 +323,7 @@ function teiknVarer(el) {
         <button class="btn btn-ghost btn-sm" id="importer">Importer fra regneark</button>
         <button class="btn btn-ghost btn-sm" id="kostfaktorar">Kostfaktor per gruppe</button>
         <button class="btn btn-ghost btn-sm" id="importerStruktur">Importer strukturer</button>
-        ${app.brukar.rolle === "admin" ? '<button class="btn btn-ghost btn-sm" id="tolltypar">Tollvaretyper</button>' : ""}
+        ${app.brukar.rolle === "admin" ? '<button class="btn btn-ghost btn-sm" id="importerVinpro">Importer HS og opprinnelse</button>' : ""}
         <button class="btn btn-ghost btn-sm" id="importerLokasjon">Importer lokasjoner</button>
         <button class="btn btn-ghost btn-sm" id="minstelager">Sett minstebeholdning</button>
         <button class="btn btn-ghost btn-sm" id="telleliste">Varetelling</button>
@@ -378,7 +369,7 @@ function teiknVarer(el) {
   $("#importer").addEventListener("click", opneImport);
   $("#kostfaktorar").addEventListener("click", opneGruppefaktorar);
   $("#importerStruktur").addEventListener("click", opneStrukturimport);
-  if ($("#tolltypar")) $("#tolltypar").addEventListener("click", opneTolltypar);
+  if ($("#importerVinpro")) $("#importerVinpro").addEventListener("click", opneVinproimport);
   $("#importerLokasjon").addEventListener("click", opneLokasjonimport);
   $("#minstelager").addEventListener("click", opneMinstelager);
   $("#telleliste").addEventListener("click", opneTelleliste);
@@ -1307,73 +1298,92 @@ function felt(id, merkelapp, verdi, ekstra = "") {
     <input id="${id}" value="${String(verdi == null ? "" : verdi).replace(/"/g, "&quot;")}" ${ekstra}></div>`;
 }
 
-// -- Tollvaretyper -----------------------------------------------------------
-// Registeret: én HS-klassifisering per type, og artiklene peker på én type. Bare hovedkontoret
-// endrer det. Klassifiseringen skal være bekreftet av Tolletaten eller Bring før den brukes på en
-// sending. Søketreff i tolltariffen er ikke nok alene.
+// -- Import av HS og opprinnelse frå VinPro-fanen -----------------------------------
+// Førehandsvisninga viser kva som blir endra, før noko blir skrive. Felt som er tomme
+// i fila, overskriv ingenting. Rader med feil blir viste og hoppa over, dei andre blir
+// importerte. Ved «Legg inn» blir lagerdata lesne på nytt. Er førehandsvisninga ikkje lik
+// den du såg, stoppar importen.
 
-function opneTolltypar() {
-  opneModal("Tollvaretyper", `
-    <p class="lead">Én rad per tollvaretype. Artiklene peker på én type, så HS-nummeret skrives én gang.
-      Skriv inn hele 8-sifrede nummeret. Systemet bruker de seks første på transportbestillingen.
-      Ikke legg inn et nummer før det er bekreftet.</p>
-    <table class="tabell"><thead><tr><th>Beskrivelse</th><th>HS-nummer</th>
-      <th class="hgr">Artikler</th><th></th></tr></thead>
-      <tbody id="tt_liste"></tbody></table>
-    <h3 class="mt-2" id="tt_tittel">Ny tollvaretype</h3>
-    <input type="hidden" id="tt_id" value="">
-    <div class="field"><label for="tt_beskrivelse">Beskrivelse</label>
-      <input id="tt_beskrivelse" type="text" placeholder="Stolper til PVC-rekkverk"></div>
-    <div class="field"><label for="tt_hs8">HS-nummer (8 siffer)</label>
-      <input id="tt_hs8" type="text" inputmode="numeric" placeholder="73181500"></div>
-  `, `<button class="btn" id="tt_lagre">Lagre</button>
-      <button class="btn btn-ghost" id="tt_ny">Ny</button>
-      <button class="btn btn-ghost" id="tt_lukk">Lukk</button>`);
+function opneVinproimport() {
+  opneModal("Importer HS og opprinnelse", `
+    <p class="lead">Kopier fanen «VinPro importutkast» i Magnus sin Excel-fil, og lim inn her.
+      Kolonnene blir funne på overskrifta. Ingenting blir lagra før du trykker «Legg inn».</p>
+    <div class="field"><label for="vp_tekst">Limt inn</label>
+      <textarea id="vp_tekst" style="min-height:130px;font-family:monospace;font-size:12px"></textarea></div>
+    <div id="vp_fasit"></div>
+  `, `<button class="btn" id="vp_lagre" disabled>Legg inn</button>
+      <button class="btn btn-ghost" id="vp_avbryt">Avbryt</button>`);
 
   const tegn = () => {
-    const rader = (lagerdata.tolltyper || [])
-      .slice().sort((a, b) => String(a.hs8 || "").localeCompare(String(b.hs8 || ""), "nb"))
-      .map((t) => {
-        const antall = lagerdata.varer.filter((v) => String(v.tolltype || "") === String(t.id)).length;
-        return `<tr><td>${vindexT(t.beskrivelse || "")}</td><td><code>${vindexT(t.hs8 || "")}</code></td>
-          <td class="hgr">${antall}</td>
-          <td><button class="btn btn-ghost btn-sm" data-rediger="${vindexT(t.id)}">Rediger</button></td></tr>`;
-      }).join("");
-    $("#tt_liste").innerHTML = rader || '<tr><td colspan="4" class="hint">Ingen tollvaretyper ennå.</td></tr>';
-    $$("[data-rediger]").forEach((b) => b.addEventListener("click", () => fyll(b.dataset.rediger)));
-  };
-  const nullstill = () => {
-    $("#tt_id").value = ""; $("#tt_beskrivelse").value = ""; $("#tt_hs8").value = "";
-    $("#tt_tittel").textContent = "Ny tollvaretype";
-  };
-  const fyll = (id) => {
-    const t = (lagerdata.tolltyper || []).find((x) => String(x.id) === String(id));
-    if (!t) return;
-    $("#tt_id").value = t.id; $("#tt_beskrivelse").value = t.beskrivelse || ""; $("#tt_hs8").value = t.hs8 || "";
-    $("#tt_tittel").textContent = "Rediger tollvaretype";
-  };
-  const lagre = async () => {
-    const beskrivelse = $("#tt_beskrivelse").value.trim();
-    const hs8 = $("#tt_hs8").value.replace(/\D/g, "");
-    const id = $("#tt_id").value || ("t" + Date.now().toString(36));
-    if (!beskrivelse) { melding("Skriv inn en beskrivelse.", "warn"); return; }
-    if (hs8.length !== 8) { melding("HS-nummeret må ha 8 siffer, slik det står i tolltariffen.", "warn"); return; }
-    const data = { beskrivelse, hs8 };
-    if (!VINDEX_DEMOMODUS) {
-      try { await fb.setDoc(fb.tolltypeDoc(id), data, { merge: true }); }
-      catch (e) { melding("Fikk ikke lagret: " + (e && e.message ? e.message : e), "warn"); return; }
-    }
-    const i = (lagerdata.tolltyper || []).findIndex((t) => String(t.id) === String(id));
-    if (i >= 0) lagerdata.tolltyper[i] = { ...lagerdata.tolltyper[i], ...data };
-    else lagerdata.tolltyper = [...(lagerdata.tolltyper || []), { id, ...data }];
-    melding(`Tollvaretypen «${beskrivelse}» er lagret.`);
-    nullstill(); tegn();
+    const f = vindexForhandsvisImport(vindexLesVinpro($("#vp_tekst").value), lagerdata.varer);
+    const liste = (rader) => rader.slice(0, 40).map((x) => `<code>${vindexT(x.artnr)}</code>`).join(" ")
+      + (rader.length > 40 ? " …" : "");
+    $("#vp_fasit").innerHTML = `
+      <div class="notice ${f.feil.length ? "notice-warn" : "notice-good"} mt-2">
+        <strong>${f.endringar.length}</strong> artikler får nye verdier.
+        ${f.feil.length ? `<strong>${f.feil.length}</strong> rader kan ikke brukes og blir hoppa over.` : ""}
+      </div>
+      ${f.feil.length ? `<div class="notice notice-warn mt-1"><strong>Rader med feil:</strong><ul>${f.feil.map((x) =>
+        `<li><code>${vindexT(x.artnr)}</code>: ${vindexT(x.feil.join(", "))}</li>`).join("")}</ul></div>` : ""}
+      ${f.ukjende.length ? `<div class="notice notice-warn mt-1"><strong>${f.ukjende.length} artikkelnummer finst ikke i Vindex:</strong> ${liste(f.ukjende)}</div>` : ""}
+      ${f.utanFil.length ? `<div class="notice notice-warn mt-1"><strong>${f.utanFil.length} artikler i Vindex står ikke i fila.</strong>
+        De må kontrolleres før de eventuelt slettes: ${liste(f.utanFil)}</div>` : ""}
+      ${f.endringar.length ? `<table class="tabell mt-2"><thead><tr><th>Artnr</th><th>Vare</th><th>Endring</th></tr></thead><tbody>
+        ${f.endringar.slice(0, 200).map((e) => `<tr><td><code>${vindexT(e.artnr)}</code></td><td>${vindexT(e.benevning)}</td>
+          <td class="hint">${Object.entries(e.endra).map(([k, v]) =>
+            `${vindexT(k)}: ${vindexT(String(v.fra === "" || v.fra === null ? "—" : v.fra))} → <strong>${vindexT(String(v.til))}</strong>`).join("<br>")}</td></tr>`).join("")}
+        </tbody></table>${f.endringar.length > 200 ? `<p class="hint">Viser 200 av ${f.endringar.length}.</p>` : ""}` : ""}
+    `;
+    $("#vp_lagre").disabled = !f.endringar.length;
+    return f;
   };
 
-  $("#tt_lagre").addEventListener("click", lagre);
-  $("#tt_ny").addEventListener("click", nullstill);
-  $("#tt_lukk").addEventListener("click", lukkModal);
-  tegn();
+  $("#vp_tekst").addEventListener("input", tegn);
+  $("#vp_avbryt").addEventListener("click", lukkModal);
+  $("#vp_lagre").addEventListener("click", () => kjorVinproimport(tegn()));
+}
+
+async function kjorVinproimport(f) {
+  const knapp = $("#vp_lagre");
+  knapp.disabled = true;
+  if (!VINDEX_DEMOMODUS) await lastLager();
+  const f2 = vindexForhandsvisImport(vindexLesVinpro($("#vp_tekst").value), lagerdata.varer);
+  if (JSON.stringify(f.endringar) !== JSON.stringify(f2.endringar)) {
+    knapp.disabled = false;
+    melding("Varelista har endret seg siden førehandsvisninga. Sjekk lista på nytt før du legger inn.", "warn");
+    $("#vp_tekst").dispatchEvent(new Event("input"));
+    return;
+  }
+  const skriv = f2.endringar.map((e) => {
+    const data = {};
+    Object.entries(e.endra).forEach(([k, v]) => { data[k] = v.til; });
+    return { artnr: e.artnr, data };
+  });
+  try {
+    if (VINDEX_DEMOMODUS) {
+      skriv.forEach(({ artnr, data }) => {
+        const j = lagerdata.varer.findIndex((v) => String(v.artnr) === artnr);
+        if (j >= 0) lagerdata.varer[j] = { ...lagerdata.varer[j], ...data };
+      });
+    } else {
+      // Skrivingane er samla i bolkar. Er det noko som feilar halvvegs, kan lista limast inn på nytt:
+      // ein artikkel som alt er oppdatert, får same verdiar igjen.
+      for (let i = 0; i < skriv.length; i += 400) {
+        const batch = fb.writeBatch(fb.db);
+        skriv.slice(i, i + 400).forEach(({ artnr, data }) => batch.set(fb.vareDoc(artnr), data, { merge: true }));
+        await batch.commit();
+      }
+      await lastLager();
+    }
+  } catch (e) {
+    knapp.disabled = false;
+    melding("Fikk ikke lagret: " + (e && e.message ? e.message : e), "warn");
+    return;
+  }
+  lukkModal();
+  teiknLagerside();
+  melding(`Oppdaterte ${skriv.length} artikler med kategori, HS6 og opprinnelse.`
+    + (f2.feil.length ? ` ${f2.feil.length} rader blei hoppa over.` : ""));
 }
 
 function opneVare(artnr) {
@@ -1390,12 +1400,11 @@ function opneVare(artnr) {
       <datalist id="vf_lokasjon_liste">${lokasjonsnamn().map((n) => `<option value="${vindexT(n)}">`).join("")}</datalist>
       ${felt("vf_leverandor", "Leverandør", v.leverandor || "")}
       ${felt("vf_nettovekt", "Nettovekt, kg per enhet", v.nettovekt || "", 'type="number" step="0.001" min="0"')}
-      <div class="field"><label for="vf_tolltype">Tollvaretype</label>
-        <select id="vf_tolltype"><option value="">— ingen —</option>${(lagerdata.tolltyper || [])
-          .slice().sort((a, b) => String(a.hs8 || "").localeCompare(String(b.hs8 || ""), "nb"))
-          .map((t) => `<option value="${vindexT(t.id)}"${String(v.tolltype || "") === String(t.id) ? " selected" : ""}>${vindexT(t.hs8 || "")} · ${vindexT(t.beskrivelse || "")}</option>`).join("")}</select>
-        ${lagerdata.tolltypeFeil ? '<p class="hint">Tollregisteret kunne ikke lastes. Last siden på nytt før du setter tollvaretype.</p>' : ""}
-      </div>
+      <div class="field"><label for="vf_kategori">Kategori</label>
+        <select id="vf_kategori">${VINDEX_KATEGORIAR.map((k) =>
+          `<option${(v.kategori || "Salgsvare") === k ? " selected" : ""}>${k}</option>`).join("")}</select></div>
+      ${felt("vf_hs6", "HS6 (seks siffer)", v.hs6 || "", 'inputmode="numeric" maxlength="6"')}
+      ${felt("vf_opprinnelse", "Opprinnelse (NO, CN eller NO/CN)", v.opprinnelse || "", 'autocomplete="off"')}
       ${felt("vf_gruppe", "Artikkelgruppe", v.gruppe || "")}
       ${felt("vf_enhet", "Enhet", v.enhet || "stk")}
       ${felt("vf_veil", "Veiledende pris", v.veilPris || "", 'type="number" step="0.01"')}
@@ -1488,6 +1497,13 @@ function opneVare(artnr) {
 }
 
 async function lagreVare(ny, gammal) {
+  const hs6Inn = $("#vf_hs6").value.replace(/\D/g, "");
+  if (hs6Inn && hs6Inn.length !== 6) { melding("HS6 må ha seks siffer, eller stå tom.", "warn"); return; }
+  const oprInn = $("#vf_opprinnelse").value.trim().toUpperCase();
+  if (oprInn && !/^[A-Z]{2}(\/[A-Z]{2})?$/.test(oprInn)) {
+    melding("Opprinnelse må vere landkode, til dømes NO eller NO/CN.", "warn");
+    return;
+  }
   const nr = String($("#vf_artnr").value || "").trim();
   if (!nr) { melding("Artikkelnummer må fylles ut.", "warn"); return; }
   if (ny && lagerdata.varer.some((v) => String(v.artnr) === nr)) {
@@ -1504,7 +1520,9 @@ async function lagreVare(ny, gammal) {
     salgsvare: $("#vf_salgsvare").checked,
     leverandor: $("#vf_leverandor").value.trim(),
     lokasjon: $("#vf_lokasjon").value.trim(),
-    tolltype: $("#vf_tolltype").value || null,
+    kategori: $("#vf_kategori").value,
+    hs6: hs6Inn,
+    opprinnelse: oprInn,
     nettovekt: Number($("#vf_nettovekt").value) || null,
   };
   // Strukturen blir ståande som han er — han blir ikkje redigert herfrå.

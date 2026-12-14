@@ -183,8 +183,6 @@ const lagersaldoDoc = () => dok("lagersaldo", "snapshot");
 const valutakursCol = () => collection(db, "valutakurs");
 const valutakursDoc = (v) => dok("valutakurs", String(v));
 const valutakursLoggCol = () => collection(db, "valutakursLogg");
-const tolltypeCol = () => collection(db, "tolltyper");
-const tolltypeDoc = (id) => dok("tolltyper", String(id));
 const varselDoc = (id) => dok("varsel", id);
 
 export {
@@ -220,8 +218,6 @@ export {
   valutakursCol,
   valutakursDoc,
   valutakursLoggCol,
-  tolltypeCol,
-  tolltypeDoc,
   doc,
   getDoc,
   setDoc,

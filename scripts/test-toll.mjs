@@ -4,8 +4,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const kjelde = fs.readFileSync("js/lager.js", "utf8").replace(/^export /gm, "");
-const { hs6, rader, fordel } = vm.runInNewContext(
-  kjelde + ";({ hs6: vindexHS6, rader: vindexTollRader, fordel: vindexFordelBrutto })",
+const { hs6, rader, fordel, lesVinpro, forhandsvis } = vm.runInNewContext(
+  kjelde + ";({ hs6: vindexHS6, rader: vindexTollRader, fordel: vindexFordelBrutto, lesVinpro: vindexLesVinpro, forhandsvis: vindexForhandsvisImport })",
   { console }
 );
 
@@ -15,18 +15,18 @@ const p = (namn, fekk, venta) => {
   if (rett) ok++; else { feil++; console.log(`  ✗ ${namn}: fekk ${JSON.stringify(fekk)}, venta ${JSON.stringify(venta)}`); }
 };
 
+const OVERSKRIFT = "Vindex art.nr.\tVarenavn\tSalgsenhet\tType\tHS6\tOPPRINNELSE ISO2\tImportklar HS+land?\tNettovekt (valgfri)\tVektmodell (valgfri)\tTollvarebeskrivelse (forslag)";
+
 const varer = [
-  { artnr: "7359", benevning: "A01 stolpefot", tolltype: "t1", nettovekt: 3.5 },
-  { artnr: "9210", benevning: "Std VBA A14", tolltype: "t2", nettovekt: 12 },
-  { artnr: "4409", benevning: "LED", nettovekt: 0.4 },                 // mangler tollvaretype
-  { artnr: "5000", benevning: "Rekkverk lm", tolltype: "t2", nettovekt: 0 }, // mangler vekt
-];
-const tolltyper = [
-  { id: "t1", beskrivelse: "Stolper", hs8: "73181500" },
-  { id: "t2", beskrivelse: "Rekkverk", hs8: "39259000" },
+  { artnr: "7359", benevning: "A01 stolpefot", hs6: "731815", opprinnelse: "NO", nettovekt: 3.5 },
+  { artnr: "9210", benevning: "Std VBA A14", hs6: "392590", opprinnelse: "NO", nettovekt: 12 },
+  { artnr: "4409", benevning: "LED", hs6: "", opprinnelse: "CN", nettovekt: 0.4 },
+  { artnr: "5000", benevning: "Rekkverk lm", hs6: "392590", opprinnelse: "", nettovekt: 4 },
+  { artnr: "7215", benevning: "Alu-H", hs6: "760429", opprinnelse: "NO/CN", nettovekt: 1.2 },
+  { artnr: "6000", benevning: "Kabel", hs6: "854449", opprinnelse: "CN" },
 ];
 
-console.log("HS-NUMMER");
+console.log("HS6");
 {
   p("8 sifer gir dei seks første", hs6("73181500"), "731815");
   p("med punktum blir det same", hs6("7318.15.00"), "731815");
@@ -36,59 +36,113 @@ console.log("HS-NUMMER");
 
 console.log("TOLLRADER");
 {
-  const r = rader([{ kode: "7359", antall: 18 }, { kode: "9210", antall: 17 }], varer, tolltyper);
-  p("to tollvaretyper gir to rader", r.rader.length, 2);
-  const stolper = r.rader.find((x) => x.tolltype === "t1");
+  const r = rader([{ kode: "7359", antall: 18 }, { kode: "9210", antall: 17 }], varer);
+  p("to HS6 gir to rader", r.rader.length, 2);
+  const stolper = r.rader.find((x) => x.hs6 === "731815");
   p("stolper: 18 × 3,5 kg", stolper.nettovekt, 63);
-  p("stolper: HS6 er 731815", stolper.hs6, "731815");
-  const rekkverk = r.rader.find((x) => x.tolltype === "t2");
+  p("stolper: opprinnelse NO", stolper.opprinnelse, "NO");
+  const rekkverk = r.rader.find((x) => x.hs6 === "392590");
   p("rekkverk: 17 × 12 kg", rekkverk.nettovekt, 204);
   p("ingen mangler for gyldige linjer", r.mangler, []);
 }
 {
-  const r = rader([{ kode: "4409", antall: 10 }, { kode: "9999", antall: 1 }, { kode: "5000", antall: 2 }], varer, tolltyper);
-  p("tom rad gir ingen tollrader", r.rader, []);
+  const r = rader([
+    { kode: "4409", antall: 10 }, { kode: "9999", antall: 1 }, { kode: "5000", antall: 2 },
+    { kode: "7215", antall: 3 }, { kode: "6000", antall: 1 },
+  ], varer);
+  p("ingen rader for ufullstendige linjer", r.rader, []);
   p("manglar blir lista med grunn", r.mangler, [
-    { artnr: "4409", benevning: "LED", arsak: "mangler tollvaretype" },
+    { artnr: "4409", benevning: "LED", arsak: "mangler HS6" },
     { artnr: "9999", benevning: "", arsak: "finst ikkje i varelista" },
-    { artnr: "5000", benevning: "Rekkverk lm", arsak: "mangler nettovekt" },
+    { artnr: "5000", benevning: "Rekkverk lm", arsak: "mangler opprinnelse" },
+    { artnr: "7215", benevning: "Alu-H", arsak: "velg opprinnelse (NO/CN) på ordrelinja" },
+    { artnr: "6000", benevning: "Kabel", arsak: "mangler nettovekt" },
   ]);
 }
 {
-  const r = rader([{ kode: "7359", antall: 0 }], varer, tolltyper);
+  const r = rader([{ kode: "7359", antall: 0 }], varer);
   p("antall 0 blir ikkje talt, og gir ikkje manglar", [r.rader.length, r.mangler.length], [0, 0]);
 }
 {
-  const r = rader([{ kode: "7359", antall: 2, vareverdi: 100 }, { kode: "7359", antall: 3, vareverdi: 150 }], varer, tolltyper);
-  p("vareverdi blir summert per tollvaretype", r.rader[0].vareverdi, 250);
+  const r = rader([{ kode: "7359", antall: 2, vareverdi: 100 }, { kode: "7359", antall: 3, vareverdi: 150 }], varer);
+  p("vareverdi blir summert per HS6 og opprinnelse", r.rader[0].vareverdi, 250);
   p("same artikkel to linjer gir éin artikkel i lista", r.rader[0].artiklar, ["7359"]);
+}
+{
+  const v2 = [...varer, { artnr: "7360", benevning: "A02", hs6: "731815", opprinnelse: "CN", nettovekt: 3.5 }];
+  const r = rader([{ kode: "7359", antall: 1 }, { kode: "7360", antall: 1 }], v2);
+  p("same HS6 med ulik opprinnelse blir to rader", r.rader.length, 2);
 }
 
 console.log("FORDELING AV BRUTTOVEKT");
 {
-  const rr = rader([{ kode: "7359", antall: 18 }, { kode: "9210", antall: 17 }], varer, tolltyper).rader;
+  const rr = rader([{ kode: "7359", antall: 18 }, { kode: "9210", antall: 17 }], varer).rader;
   const f = fordel(rr, 520);
   p("ingen feil når brutto er større enn netto", f.feil, null);
   const sum = f.rader.reduce((n, x) => n + x.bruttovekt, 0);
   p("summen av brutto er lik brutto", Math.round(sum * 1000) / 1000, 520);
-  const stolper = f.rader.find((x) => x.tolltype === "t1");
+  const stolper = f.rader.find((x) => x.hs6 === "731815");
   p("stolper får sin del av emballasjen etter nettovekt", stolper.bruttovekt, 122.697);
 }
 {
-  const rr = [{ tolltype: "a", nettovekt: 10 }, { tolltype: "b", nettovekt: 10 }, { tolltype: "c", nettovekt: 10 }];
-  const f = fordel(rr, 100);
+  const f = fordel([{ nettovekt: 10 }, { nettovekt: 10 }, { nettovekt: 10 }], 100);
   const sum = f.rader.reduce((n, x) => n + x.bruttovekt, 0);
   p("tre like rader: summen er nøyaktig 100", Math.round(sum * 1000) / 1000, 100);
-  p("tre like rader: kvar får 33,333 eller 33,334", f.rader.map((x) => x.bruttovekt), [33.333, 33.333, 33.334]);
+  p("tre like rader: 33,333 eller 33,334", f.rader.map((x) => x.bruttovekt), [33.333, 33.333, 33.334]);
 }
 {
-  const f = fordel([{ tolltype: "a", nettovekt: 50 }], 40);
+  const f = fordel([{ nettovekt: 50 }], 40);
   p("brutto mindre enn netto gir feil", f.feil !== null, true);
   p("…og ingen bruttovekt blir sett", f.rader[0].bruttovekt, 0);
 }
 {
-  const f = fordel([], 100);
-  p("ingen rader gir feil", f.feil !== null, true);
+  p("ingen rader gir feil", fordel([], 100).feil !== null, true);
+}
+
+console.log("LESING AV VINPRO-FANEN");
+{
+  const r = lesVinpro([
+    OVERSKRIFT,
+    "7359\tA01 stolpefot\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\tKg per stk\tGalvanisert stålfot",
+    "7215\tAlu-H\tM\tSalgsvare\t760429\tNO/CN\tOPPRINNELSE MANGLER\t\tKg per m\tProfil av aluminium",
+    "9210\tStd VBA\tSTK\tUkjend\t39259000\tNO\tKLAR\t12,5\t\t",
+  ].join("\n"));
+  p("tre rader etter overskrifta", r.length, 3);
+  p("kolonnene blir funne på overskrifta", [r[0].artnr, r[0].hs6, r[0].opprinnelse, r[0].kategori], ["7359", "731815", "NO", "Salgsvare"]);
+  p("NO/CN blir godtatt, og valgt på ordrelinja", r[1].feil, []);
+  p("ukjend type og HS6 med åtte siffer gir feil", r[2].feil, ["ukjend type «Ukjend»", "HS6 må ha seks siffer"]);
+  p("desimalkomma i nettovekt blir tall", r[2].nettovekt, 12.5);
+  p("tom nettovekt blir null, ikkje tall", r[0].nettovekt, null);
+}
+{
+  const r = lesVinpro("7359;A01;STK;Salgsvare;731815;NO;KLAR;;Kg per stk;Stålfot");
+  p("semikolon fungerer uten overskrift", [r[0].artnr, r[0].hs6], ["7359", "731815"]);
+}
+{
+  p("tom tekst gir ingen rader", lesVinpro("   \n  "), []);
+}
+
+console.log("FORHÅNDSVISNING (SKRIV INGENTING)");
+{
+  const r0 = lesVinpro([
+    OVERSKRIFT,
+    "7359\tA01\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\t\t",
+    "7999\tUkjend\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\t\t",
+    "7359\tA01 igjen\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\t\t",
+  ].join("\n"));
+  const f = forhandsvis(r0, varer);
+  const e = f.endringar.find((x) => x.artnr === "7359");
+  p("7359 får ny kategori, og ingen andre felt", e.endra, { kategori: { fra: "", til: "Salgsvare" } });
+  p("HS6 og opprinnelse er like, og blir ikkje tatt med", "hs6" in e.endra, false);
+  p("ukjend artikkel blir vist", f.ukjende, [{ artnr: "7999", benevning: "Ukjend" }]);
+  p("dobbel artikkel blir stoppa", f.feil.map((x) => x.artnr), ["7359"]);
+  p("artiklar som ikkje er i fila blir lista, i artikkelnummer-rekkjefølgje", f.utanFil.map((x) => x.artnr), ["4409", "5000", "6000", "7215", "9210"]);
+}
+{
+  // Tom verdi i fila skal ikkje slette det som står i Vindex.
+  const r0 = lesVinpro([OVERSKRIFT, "7359\tA01\tSTK\tSalgsvare\t731815\tNO\tKLAR\t\t\t"].join("\n"));
+  const f = forhandsvis(r0, varer);
+  p("nettovekt som står i Vindex blir ikkje tatt bort", "nettovekt" in f.endringar.find((x) => x.artnr === "7359").endra, false);
 }
 
 console.log(`\n${ok} testar OK` + (feil ? `, ${feil} FEILA` : ", ingen feil"));
