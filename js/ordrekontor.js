@@ -13,10 +13,10 @@
 
 import {
   $, $$, app, fb, settTeiknar, settOppstart, visDemohint,
-  datoTekst, melding, opneModal, lukkModal, skrivUtDel} from "./verktoy-felles.js?v=93b2f77f";
-import { eksportValg, kopleEksport } from "./eksport.js?v=0ced3372";
-import { lastKundar, teiknKundar, kundedata } from "./kunderegister.js?v=8fe6ff09";
-import { lastVarsel, teiknVarselboks, varseldata } from "./varselboks.js?v=1a76718b";
+  datoTekst, melding, opneModal, lukkModal, skrivUtDel} from "./verktoy-felles.js?v=9c45364d";
+import { eksportValg, kopleEksport } from "./eksport.js?v=9ff23031";
+import { lastKundar, teiknKundar, kundedata } from "./kunderegister.js?v=c8e473a5";
+import { lastVarsel, teiknVarselboks, varseldata } from "./varselboks.js?v=e0f13850";
 
 settTeiknar(() => teiknAlt());
 settOppstart(() => visPanel(), { roller: ["ordre", "admin"] });
@@ -301,7 +301,9 @@ async function opneTollutskrift(o) {
     return;
   }
   const k = o.kunde || {};
-  const valg = {};
+  // Valet NO/CN blir lagra på ordren, så det berre må gjerast éin gong. Det gjerast
+  // av hovudkontoret, aldri av selgaren.
+  const valg = { ...(o.tollvalg || {}) };
   const vekt = (n) => (Number(n) || 0).toLocaleString("nb-NO", { maximumFractionDigits: 3 });
 
   const hent = () => {
@@ -324,9 +326,17 @@ async function opneTollutskrift(o) {
       return `<tr><td>${vindexT(l.artnr)}</td><td>${vindexT(l.navn)}</td>
         <td class="hgr">${vekt(l.antall)}</td><td>${vindexT(l.hs6 || "—")}</td><td>${celle}</td></tr>`;
     }).join("");
-    $$("[data-opr]").forEach((s) => s.addEventListener("change", () => {
+    $$("[data-opr]").forEach((s) => s.addEventListener("change", async () => {
       valg[s.dataset.opr] = s.value;
+      o.tollvalg = { ...valg };
       oppdater();
+      if (!VINDEX_DEMOMODUS) {
+        try {
+          await fb.updateDoc(fb.orderDoc(o.id), { tollvalg: { ...valg } });
+        } catch (e) {
+          melding("Fikk ikkje lagra valet på ordren: " + (e && e.message ? e.message : e), "warn");
+        }
+      }
     }));
     $("#tu_mangler").innerHTML = u.mangler.length
       ? `<div class="notice notice-warn mt-2"><strong>Utskrifta kan ikkje lagast før dette er i orden:</strong><ul>${u.mangler.map((m) =>
