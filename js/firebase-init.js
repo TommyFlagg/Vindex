@@ -180,6 +180,8 @@ const varselCol = () => collection(db, "varsel");
 // ikkje ei sanning — den kan byggjast opp att frå rørslene når som helst.
 const lagersaldoDoc = () => dok("lagersaldo", "snapshot");
 const listerDoc = () => dok("settings", "lister");
+// Kjeldene på leads som hovudkontoret har lagt til utover den faste lista.
+const leadkilderDoc = () => dok("settings", "leadkilder");
 // Årskursen per valuta, og historikka over han. Historikka er berre til å leggje til i.
 const valutakursCol = () => collection(db, "valutakurs");
 const valutakursDoc = (v) => dok("valutakurs", String(v));
@@ -217,6 +219,7 @@ export {
   varselDoc,
   lagersaldoDoc,
   listerDoc,
+  leadkilderDoc,
   valutakursCol,
   valutakursDoc,
   valutakursLoggCol,

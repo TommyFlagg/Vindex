@@ -202,7 +202,7 @@ service cloud.firestore {
                                   .hasAny(['kunde', 'felt', 'rader', 'linjer', 'frakt', 'sum', 'produktId', 'leadId', 'skjemaId', 'salstype'])))
                     || (erOrdrekontor()
                         && request.resource.data.diff(resource.data).affectedKeys()
-                             .hasOnly(['status', 'sporsmaal', 'logg', 'plukka', 'klarTid', 'lagerreservert', 'lagertrekk']))
+                             .hasOnly(['status', 'sporsmaal', 'logg', 'plukka', 'klarTid', 'lagerreservert', 'lagertrekk', 'tollvalg']))
                     || (erLager()
                         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
       // Ein ordre som er send til Finago kan ikkje slettast her: då står fakturaen der utan kobling.

@@ -19,8 +19,8 @@ import {
   lastData, startDemo, tid, datoTekst, nesteAvtale,
   lagreLead, melding, opneModal, lukkModal, skrivUtDialog, demoLagreOrdre, demoNullstill,
   lagreKladd, hentKladd, slettKladd, kladdlagrar, sidanTekst,
-} from "./verktoy-felles.js?v=93b2f77f";
-import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=1a76718b";
+} from "./verktoy-felles.js?v=9c45364d";
+import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=e0f13850";
 
 settTeiknar(() => teiknAlt());
 settOppstart(() => visVerktoy());
@@ -1380,7 +1380,67 @@ function koplaDetalj(l) {
 // ---------------------------------------------------------------------------
 $("#nyttLead").addEventListener("click", opneNyttLead);
 
-function opneNyttLead() {
+// Kjeldene for leads. Den faste lista er her. Hovudkontoret kan leggje til fleire utan å
+// endre koden; dei blir lagra i settings/leadkilder, og alle seljarane les dei.
+const VINDEX_KILDER_STANDARD = [
+  "Ukjent", "Annonse", "DM", "Fabrikkbesøk", "Forhandler", "Internett", "Messe",
+  "Tidligere kunde", "Via bekjente", "Telefon", "Kontaktskjema nett", "Finn.no",
+  "Reklamasjon", "Reklamasjon Lys", "Stavik Feil", "Transportskade", "Gule hatter", "Kampanje",
+];
+let leadKilder = [];
+
+async function lastLeadKilder() {
+  leadKilder = [...VINDEX_KILDER_STANDARD];
+  if (VINDEX_DEMOMODUS) return;
+  try {
+    const d = await fb.getDoc(fb.leadkilderDoc());
+    if (d.exists()) {
+      (d.data().liste || []).forEach((k) => {
+        if (k && !leadKilder.some((x) => x.toLowerCase() === String(k).toLowerCase())) leadKilder.push(String(k));
+      });
+    }
+  } catch (e) {
+    console.warn("Fikk ikkje lest kjeldene for leads.", e);
+  }
+}
+
+const kildeValg = () => leadKilder.map((k) => `<option value="${vindexT(k)}">${vindexT(k)}</option>`).join("");
+
+function produktRadHtml() {
+  return `<div class="knapperad nlProduktrad" style="margin-bottom:.4rem">
+    <select class="nlProd" style="flex:1">${VINDEX_PRODUKT.map((p) => `<option value="${p.id}">${vindexT(p.navn)}</option>`).join("")}</select>
+    <input class="nlMeng" type="number" min="0" step="0.5" placeholder="Omfang" style="width:7rem">
+    <button class="btn btn-ghost btn-sm nlFjern" type="button">Fjern</button>
+  </div>`;
+}
+
+/** Legg til ein ny kjelde. Berre hovudkontoret kan lagre han, fordi settings er låst for andre. */
+async function lagreNyKilde() {
+  const feil = $("#nlFeil");
+  const vis = (tekst) => { feil.textContent = tekst; feil.classList.remove("hidden"); };
+  const navn = $("#nlNyKilde").value.trim().replace(/\s+/g, " ");
+  if (navn.length < 2) return vis("Skriv navnet på den nye kilden.");
+  if (leadKilder.some((k) => k.toLowerCase() === navn.toLowerCase())) return vis("Kilden finst allereie.");
+  try {
+    if (!VINDEX_DEMOMODUS) {
+      const d = await fb.getDoc(fb.leadkilderDoc());
+      const liste = d.exists() ? (d.data().liste || []) : [];
+      await fb.setDoc(fb.leadkilderDoc(), { liste: [...liste, navn] }, { merge: true });
+    }
+  } catch (err) {
+    console.error(err);
+    return vis("Kunne ikke lagre kilden. Prøv igjen.");
+  }
+  leadKilder.push(navn);
+  $("#nlKilde").insertAdjacentHTML("beforeend", `<option value="${vindexT(navn)}">${vindexT(navn)}</option>`);
+  $("#nlKilde").value = navn;
+  $("#nlNyKilde").value = "";
+  $("#nlNyKildeBoks").classList.add("hidden");
+  feil.classList.add("hidden");
+}
+
+async function opneNyttLead() {
+  await lastLeadKilder();
   const innhald = `
     <p class="hint">Leads fra nettsiden kommer inn automatisk. Her legger du inn dem som
       kommer på telefon, e-post, messe eller ved besøk — de fordeles på samme måte.</p>
@@ -1408,18 +1468,14 @@ function opneNyttLead() {
       <div class="field"><label for="nlPostnr">Postnummer *</label><input id="nlPostnr" maxlength="4" inputmode="numeric">
         <p class="hint" id="nlDistrikt"></p></div>
       <div class="field"><label for="nlPoststed">Poststed</label><input id="nlPoststed"></div>
-      <div class="field"><label for="nlProdukt">Produkt</label>
-        <select id="nlProdukt">${VINDEX_PRODUKT.map((p) => `<option value="${p.id}">${vindexT(p.navn)}</option>`).join("")}</select></div>
-      <div class="field"><label for="nlMengde">Omfang</label><input id="nlMengde" type="number" min="0" step="0.5"></div>
-      <div class="field"><label for="nlKilde">Kilde</label>
-        <select id="nlKilde">
-          <option value="telefon">Telefon</option>
-          <option value="e-post">E-post</option>
-          <option value="messe">Messe</option>
-          <option value="besøk">Besøk</option>
-          <option value="anbefaling">Anbefaling</option>
-          <option value="annet">Annet</option>
-        </select></div>
+      <div class="field brei"><label>Produkt</label>
+        <div id="nlProdukter">${produktRadHtml()}</div>
+        <button class="btn btn-ghost btn-sm mt-1" type="button" id="nlLeggTilProdukt">+ Legg til produkt</button></div>
+      <div class="field"><label for="nlKilde">Kilde *</label>
+        <select id="nlKilde"><option value="">— velg kilde —</option>${kildeValg()}</select>
+        ${erAdmin() ? `<button class="btn btn-ghost btn-sm mt-1" type="button" id="nlNyKildeVis">+ Ny kilde</button>
+        <div class="hidden mt-1" id="nlNyKildeBoks"><input id="nlNyKilde" placeholder="Navn på ny kilde">
+          <button class="btn btn-sm" type="button" id="nlNyKildeLagre">Legg til</button></div>` : ""}</div>
       <div class="field brei"><label for="nlKommentar">Kommentar</label><textarea id="nlKommentar" style="min-height:70px"></textarea></div>
       <div class="field brei"><label for="nlSeljar">Ansvarlig selger</label>
         <select id="nlSeljar">
@@ -1448,6 +1504,15 @@ function opneNyttLead() {
   $("#nlAvbryt").addEventListener("click", lukkModal);
   $("#nlLagre").addEventListener("click", lagreNyttLead);
   $("#limLes").addEventListener("click", lesInnLimtTekst);
+  $("#nlLeggTilProdukt").addEventListener("click", () => $("#nlProdukter").insertAdjacentHTML("beforeend", produktRadHtml()));
+  $("#nlProdukter").addEventListener("click", (e) => {
+    const knapp = e.target.closest(".nlFjern");
+    if (knapp && $$("#nlProdukter .nlProduktrad").length > 1) knapp.closest(".nlProduktrad").remove();
+  });
+  if ($("#nlNyKildeVis")) {
+    $("#nlNyKildeVis").addEventListener("click", () => $("#nlNyKildeBoks").classList.toggle("hidden"));
+    $("#nlNyKildeLagre").addEventListener("click", lagreNyKilde);
+  }
 }
 
 /**
@@ -1479,11 +1544,12 @@ function lesInnLimtTekst() {
   settOm("#nlPostnr", lest.postnr);
   settOm("#nlPoststed", lest.poststed);
   settOm("#nlKommentar", lest.kommentar);
-  if (lest.mengde) settOm("#nlMengde", lest.mengde);
-  if (lest.produktId && vindexProdukt(lest.produktId)) $("#nlProdukt").value = lest.produktId;
+  const forsteRad = $("#nlProdukter .nlProduktrad");
+  if (forsteRad && lest.produktId && vindexProdukt(lest.produktId)) forsteRad.querySelector(".nlProd").value = lest.produktId;
+  if (forsteRad && lest.mengde) forsteRad.querySelector(".nlMeng").value = lest.mengde;
 
-  // Kjelda er e-post når leadet kom den vegen.
-  $("#nlKilde").value = "e-post";
+  // Kjelda er kontaktskjema når leadet kom den vegen.
+  $("#nlKilde").value = "Kontaktskjema nett";
   $("#nlDistrikt").textContent = lest.distrikt ? lest.distrikt.navn : "";
 
   const namn = {
@@ -1518,8 +1584,25 @@ async function lagreNyttLead() {
     return;
   }
 
-  const produktId = $("#nlProdukt").value;
-  const produkt = vindexProdukt(produktId);
+  const kilde = $("#nlKilde").value;
+  const produkter = $$("#nlProdukter .nlProduktrad").map((rad) => {
+    const id = rad.querySelector(".nlProd").value;
+    const p = vindexProdukt(id);
+    return p ? {
+      id,
+      navn: p.navn,
+      modellNavn: "",
+      mengde: parseFloat(rad.querySelector(".nlMeng").value) || null,
+      enhet: p.enhet,
+      farge: VINDEX_FARGE.id,
+      tilvalg: {},
+    } : null;
+  }).filter(Boolean);
+  if (!kilde || !produkter.length) {
+    feil.textContent = !kilde ? "Velg kilden for leadet." : "Legg til minst ett produkt.";
+    feil.classList.remove("hidden");
+    return;
+  }
   const valtSeljar = $("#nlSeljar").value;
   const seljarId =
     valtSeljar === "auto"
@@ -1527,7 +1610,7 @@ async function lagreNyttLead() {
       : valtSeljar;
 
   const lead = {
-    kilde: $("#nlKilde").value,
+    kilde,
     kunde: {
       navn,
       telefon,
@@ -1537,15 +1620,10 @@ async function lagreNyttLead() {
       poststed: $("#nlPoststed").value.trim(),
       kommentar: $("#nlKommentar").value.trim(),
     },
-    produkt: {
-      id: produktId,
-      navn: produkt.navn,
-      modellNavn: "",
-      mengde: parseFloat($("#nlMengde").value) || null,
-      enhet: produkt.enhet,
-      farge: VINDEX_FARGE.id,
-      tilvalg: {},
-    },
+    // `produkt` er det første produktet, slik lista over leads og kart har brukt det. Heile
+    // lista ligg i `produkter`.
+    produkt: produkter[0],
+    produkter,
     montering: false,
     distriktId: distrikt.id,
     distriktNavn: distrikt.navn,
@@ -1565,22 +1643,22 @@ async function lagreNyttLead() {
         tid: new Date().toISOString(),
         av: app.brukar.navn,
         tekst:
-          `Registrert manuelt av ${vindexT(app.brukar.navn)} (${$("#nlKilde").value}). ` +
+          `Registrert manuelt av ${vindexT(app.brukar.navn)} (${kilde}). ` +
           (seljarId ? "Tildelt " + ((app.seljarar.find((s) => s.id === seljarId) || {}).navn || seljarId) + "." : "Ingen selger dekker distriktet — lagt i felles innboks."),
       },
     ],
   };
 
+  // Sjølve lagringa har si eiga feilmelding, og den viser kva Firebase svarte. Visinga
+  // etterpå skal ikkje sjå ut som ei mislukka lagring, for då blir leadet lagra ein gong til.
   try {
     if (VINDEX_DEMOMODUS) {
       lead.id = "manuell-" + Date.now();
-      lead.opprettet = new Date().toISOString();
-      app.leads.unshift(lead);
       // Manuelt registrerte leads har alltid overlevd sidelastinga i demoen.
       // Her blir dei berre lagra på same stad som før.
       try {
         const lagra = JSON.parse(localStorage.getItem("vindex_demo_leads") || "[]");
-        lagra.unshift(lead);
+        lagra.unshift({ ...lead, opprettet: new Date().toISOString() });
         localStorage.setItem("vindex_demo_leads", JSON.stringify(lagra));
       } catch (e) { /* fullt eller privat vindauge */ }
     } else {
@@ -1590,16 +1668,24 @@ async function lagreNyttLead() {
         statusEndret: fb.serverTimestamp(),
       });
       lead.id = ref.id;
-      lead.opprettet = new Date().toISOString();
-      app.leads.unshift(lead);
     }
-    lukkModal();
-    app.valtLead = lead.id;
+  } catch (err) {
+    console.error("Lagring av lead feila:", err);
+    const kode = err && (err.code || err.message) ? String(err.code || err.message) : "ukjend feil";
+    feil.textContent = `Kunne ikkje lagre leadet (${kode}). Prøv igjen.`;
+    feil.classList.remove("hidden");
+    return;
+  }
+
+  lead.opprettet = new Date().toISOString();
+  app.leads.unshift(lead);
+  lukkModal();
+  app.valtLead = lead.id;
+  try {
     teikn();
   } catch (err) {
-    console.error(err);
-    $("#nlFeil").textContent = "Kunne ikke lagre leadet. Prøv igjen.";
-    $("#nlFeil").classList.remove("hidden");
+    // Leadet er lagra. Det er visinga som feila.
+    console.error("Leadet er lagra, men visinga feila:", err);
   }
 }
 
