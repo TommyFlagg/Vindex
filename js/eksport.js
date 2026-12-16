@@ -4,7 +4,7 @@
 // ned er det same som ein ser. PDF går via utskriftsvindauget — velg «Lagre som
 // PDF» der. Vi lagar ikkje PDF-filer sjølve: nettlesaren gjer det betre.
 
-import { melding, skrivUtDel } from "./verktoy-felles.js?v=229d9ebf";
+import { melding, skrivUtDel } from "./verktoy-felles.js?v=412bbd48";
 
 /** Valet og knappen som står ved sida av «Skriv ut». */
 export function eksportValg(id) {

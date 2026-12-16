@@ -12,11 +12,11 @@
 import {
   $, $$, app, fb, settTeiknar, settOppstart, visDemohint,
   datoTekst, lagreLead, melding, opneModal, lukkModal, visDatavarsel, demoAnmeldingar,
-} from "./verktoy-felles.js?v=229d9ebf";
+} from "./verktoy-felles.js?v=412bbd48";
 import { lastPrisdata, VINDEX_PRISDATA_DOKUMENT } from "./datalast.js?v=8d397edf";
-import { lastLager, teiknLagerside } from "./lagerside.js?v=fcdb2cd5";
-import { lastKundar, teiknKundar } from "./kunderegister.js?v=bc7e5a04";
-import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=21a75876";
+import { lastLager, teiknLagerside } from "./lagerside.js?v=f4c258c2";
+import { lastKundar, teiknKundar } from "./kunderegister.js?v=26d68b0f";
+import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=8a203db4";
 
 settTeiknar(() => teiknAlt());
 settOppstart(() => visPanel(), { berreAdmin: true });
@@ -239,7 +239,7 @@ async function hentRepresentantar() {
     return;
   }
   try {
-    const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+    const { fb } = await import("./verktoy-felles.js?v=412bbd48");
     const q = fb.query(fb.representantarCol(), fb.orderBy("opprettet", "desc"), fb.limit(200));
     representantar = (await fb.getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
   } catch (err) {
@@ -778,7 +778,7 @@ async function lagreAarstal() {
 
   try {
     if (!VINDEX_DEMOMODUS) {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.setDoc(fb.settingsDoc("aarstal"), { driftsinntekter: tal });
     }
     // Eit tal nokon har skrive inn sjølv er stadfesta — til skilnad frå det eg
@@ -1432,7 +1432,7 @@ async function aktiverInnlogging(p) {
       p.id = uid;
       p.harInnlogging = true;
     } else {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.setDoc(fb.sellerDoc(uid), { ...resten, arkivert: false, harInnlogging: true });
       await fb.setDoc(fb.omsetningDoc(uid), { historikk: historikk || {} });
 
@@ -1513,7 +1513,7 @@ async function lagrePerson(p, ny) {
       if (ny) app.seljarar.push({ ...data, id: "ny-" + Date.now(), historikk, arkivert: false });
       else Object.assign(p, data, { historikk });
     } else {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       if (ny) {
         // Er uid-en oppgitt, blir raden lagd under den med ein gong, og
         // personen kan logge inn og få saker frå første stund.
@@ -1581,7 +1581,7 @@ async function vekslArkiv(p) {
   const data = vindexArkiverData(p, dato);
   try {
     if (!VINDEX_DEMOMODUS) {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.updateDoc(fb.sellerDoc(p.id), data);
     }
     Object.assign(p, data);
@@ -1602,7 +1602,7 @@ async function lagreDistrikt(seljarId) {
   seljar.distrikt = valde;
   try {
     if (!VINDEX_DEMOMODUS) {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.updateDoc(fb.sellerDoc(seljarId), { distrikt: valde });
       await byggRuting();
     }
@@ -1622,7 +1622,7 @@ async function lagreDistrikt(seljarId) {
  * innlogga. Difor ligg berre ID-ane der — ingen namn, ingen kontaktinfo.
  */
 async function byggRuting() {
-  const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+  const { fb } = await import("./verktoy-felles.js?v=412bbd48");
   // Formen må vere den bestillingsskjemaet les: distrikt-id -> liste med
   // selger-id-ar. Er det fleire i same distrikt, roterer skjemaet mellom dei.
   // Dokumentet ligg flatt, uten «distrikt»-nivå, og heiter settings/ruting.
@@ -2030,7 +2030,7 @@ async function knytAnmelding(id, seljarId) {
   if (!a) return;
   try {
     if (!VINDEX_DEMOMODUS) {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.updateDoc(fb.reviewDoc(id), { seljarId: seljarId || null });
     }
     a.seljarId = seljarId || null;
@@ -2166,7 +2166,7 @@ async function lagreGjeninntaking(s, dato) {
   const data = vindexGjeninntaData(dato);
   try {
     if (!VINDEX_DEMOMODUS) {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.updateDoc(fb.sellerDoc(s.id), data);
     }
     Object.assign(s, data);
@@ -2544,7 +2544,7 @@ async function lagreKampanje(kam, ny, data) {
       if (ny) app.kampanjar.push({ ...full, id: "k-" + Date.now(), opprettaAv: app.brukar.navn });
       else Object.assign(kam, full);
     } else {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       if (ny) {
         const ref = await fb.addDoc(fb.campaignsCol(), {
           ...full,
@@ -2570,7 +2570,7 @@ async function vekslKampanje(k) {
   const paa = k.aktiv === false;
   try {
     if (!VINDEX_DEMOMODUS) {
-      const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+      const { fb } = await import("./verktoy-felles.js?v=412bbd48");
       await fb.updateDoc(fb.campaignDoc(k.id), { aktiv: paa });
     }
     k.aktiv = paa;
@@ -2726,9 +2726,15 @@ function teiknPrisdata() {
         <thead><tr><th>Innhold</th><th>Omfang</th><th>Status</th></tr></thead>
         <tbody>${VINDEX_PRISDATA_DOKUMENT.map(prisdatalinje).join("")}</tbody>
       </table>
-      ${VINDEX_DATASTATUS.feil ? `<div class="notice notice-warn mt-2">${VINDEX_DATASTATUS.feil}</div>` : ""}
+      ${VINDEX_DATASTATUS.feil ? `<div class="notice notice-warn mt-2">${vindexT(VINDEX_DATASTATUS.feil)}</div>` : ""}
+      ${VINDEX_PROVISJONSTABELL.endraTid
+        ? `<p class="hint mt-1">Provisjonssatsene er sist endret ${
+            new Date(VINDEX_PROVISJONSTABELL.endraTid).toLocaleDateString("nb-NO")} av ${
+            vindexT(VINDEX_PROVISJONSTABELL.endraAvNavn || "ukjent")}.</p>`
+        : ""}
       <div class="knapperad mt-2">
         <button class="btn btn-sm" id="prisdataImport">Legg inn ny prisliste</button>
+        <button class="btn btn-sm" id="provisjonRediger"${vindexHarProvisjonssatsar() ? "" : ' disabled title="Det finnes ingen provisjonssatser ennå. Legg inn en provisjonsfil først."'}>Endre provisjonssatsar</button>
         <button class="btn btn-ghost btn-sm" id="prisdataKopi">Last ned sikkerhetskopi</button>
       </div>
       <p class="hint mt-1">Listen ligger i databasen bak innlogging. Den følger ikke med
@@ -2736,7 +2742,216 @@ function teiknPrisdata() {
         Ta en sikkerhetskopi før du legger inn en ny.</p>
     </div>`;
   $("#prisdataImport").addEventListener("click", opnePrisdataImport);
+  $("#provisjonRediger").addEventListener("click", opneProvisjonRediger);
   $("#prisdataKopi").addEventListener("click", lastNedPrisdata);
+}
+
+/**
+ * Skjema for satsane: ei rute per gruppe, per trinn, for ansatt og selvstendig.
+ * Radene er dei gruppene som faktisk står i tabellen, så ei gruppe frå Firestore
+ * blir med utan at koden må endrast.
+ *
+ * Lagring går i ei transaksjon. Den les tabellen frå databasen på nytt og skriv
+ * berre dei radene som er endra, og berre om tabellen framleis er lik den skjemaet
+ * blei opna med. Elles blir ingenting skrive, og minnet blir henta på nytt.
+ */
+function opneProvisjonRediger() {
+  const t = VINDEX_PROVISJONSTABELL;
+  const trinn = t.trinn || [];
+  const gruppeIds = Object.keys(t.grupper || {});
+  const utgangspunkt = vindexKanonisk(t);
+  const utgangspunktUtan = vindexKanonisk(VINDEX_UTAN_PROVISJON);
+  const norsk = (v) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
+  const verdiAv = (rad, i) => {
+    const v = (rad || [])[i];
+    return v === undefined ? null : v;
+  };
+  const tallAv = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+  const lengdeOk = (rad) => (rad || []).length === trinn.length;
+  const konfliktTekst = "Satsene er endret av noen andre etter at du åpnet skjemaet, eller de finnes ikke lenger. " +
+    "Ingenting er lagret. Satsene er hentet på nytt fra databasen. Åpne skjemaet igjen for å se de nye tallene.";
+  let lagrar = false;
+
+  const celler = (id, type) => {
+    const rad = (t.grupper[id] || {})[type];
+    const navn = t.grupper[id].navn || id;
+    return trinn.map((x, i) => {
+      const v = verdiAv(rad, i);
+      return `<td><input class="provisjonsfelt" type="text" inputmode="decimal"
+        data-gruppe="${vindexT(id)}" data-type="${type}" data-trinn="${i}"
+        data-original="${vindexT(v === null ? "" : String(v))}"
+        value="${vindexT(norsk(v))}"
+        aria-label="${vindexT(`${navn}, ${type}, ${norsk(x)} % rabatt`)}"></td>`;
+    }).join("");
+  };
+
+  opneModal("Endre provisjonssatsar", `
+    <p class="hint">Satsene er i prosent av nettobeløpet, med komma som desimalskille.
+      Et tomt felt betyr «mangler sats», ikke 0 kr. Satsen skal falle når rabatten øker.</p>
+    <div class="provisjon-rutenett">
+      <table class="maltabell">
+        <thead><tr><th>Varegruppe</th><th></th>${trinn.map((x) =>
+          `<th class="hgr">${vindexT(norsk(x))} %</th>`).join("")}</tr></thead>
+        <tbody>${gruppeIds.map((id) => `
+          <tr><th rowspan="2" class="provisjonsgruppe">${vindexT(t.grupper[id].navn || id)}</th>
+            <th class="hint">Ansatt</th>${celler(id, "ansatt")}</tr>
+          <tr><th class="hint">Selvstendig</th>${celler(id, "selvstendig")}</tr>`).join("")}
+        </tbody>
+      </table>
+    </div>
+    <div id="provisjonKontroll" class="mt-2"></div>
+    <div id="provisjonSvar" class="mt-2"></div>`,
+    `<button class="btn btn-ghost" id="provisjonAvbryt">Avbryt</button>
+     <button class="btn" id="provisjonLagre">Lagre satsene</button>`);
+
+  // Les alle rutene. Felt brukaren ikke har rørt, blir tekne slik de står i databasen.
+  // Det gjelder også dem med flere desimaler enn skjemaet tillater. Ugyldige verdier i
+  // databasen blir markerte, slik at du ser hvor de er.
+  const les = () => {
+    const nye = {};
+    gruppeIds.forEach((id) => {
+      nye[id] = { ansatt: trinn.map(() => null), selvstendig: trinn.map(() => null) };
+    });
+    const ugyldige = [];
+    $$(".provisjonsfelt").forEach((f) => {
+      const navn = t.grupper[f.dataset.gruppe].navn || f.dataset.gruppe;
+      const etikett = `${navn}, ${f.dataset.type}, ${norsk(trinn[Number(f.dataset.trinn)])} %`;
+      const orig = f.dataset.original;
+      let r;
+      if (f.value === norsk(orig)) {
+        const v = tallAv(orig);
+        const gyldig = v === null || (typeof v === "number" && isFinite(v) && v >= 0 && v <= 100);
+        r = gyldig ? { verdi: v } : { feil: "Verdien i databasen er ikke en prosent." };
+      } else {
+        r = vindexLesSats(f.value);
+      }
+      f.classList.toggle("invalid", !!r.feil);
+      f.setAttribute("aria-invalid", r.feil ? "true" : "false");
+      f.title = r.feil || "";
+      if (r.feil) { ugyldige.push(etikett); return; }
+      nye[f.dataset.gruppe][f.dataset.type][Number(f.dataset.trinn)] = r.verdi;
+    });
+    return { nye, ugyldige };
+  };
+
+  const kontroller = () => {
+    const { nye, ugyldige } = les();
+    const tabell = { trinn, selvstendigFaktor: t.selvstendigFaktor, grupper: {} };
+    gruppeIds.forEach((id) => {
+      const g = t.grupper[id];
+      // Har databasen ei rad med feil lengd, skal kontrollen få den slik den står.
+      // Då blir ho meldt som feil, og lagring blir stoppa, i staden for å kappast stille.
+      tabell.grupper[id] = {
+        navn: g.navn || id,
+        ansatt: lengdeOk(g.ansatt) ? nye[id].ansatt : (g.ansatt || []),
+        selvstendig: lengdeOk(g.selvstendig) ? nye[id].selvstendig : (g.selvstendig || []),
+      };
+    });
+    // Med ugyldig tekst er talet ukjent. Kontrollen ville lese det som tomme ruter, så då
+    // held meldinga om å rette feltene åleine.
+    const funn = ugyldige.length ? [] : vindexKontrollSatsar(tabell);
+    const feilFunn = funn.filter((x) => x.type === "feil");
+    const advarsler = funn.filter((x) => x.type === "advarsel");
+    $("#provisjonKontroll").innerHTML = [
+      ugyldige.length
+        ? `<div class="notice notice-warn">${ugyldige.length === 1 ? "Dette feltet har" : `${ugyldige.length} felt har`} ikke et gyldig tall: ${
+            vindexT(ugyldige.slice(0, 4).join("; "))}${ugyldige.length > 4 ? " …" : ""}. Rett det før du lagrer.</div>`
+        : "",
+      ...feilFunn.map((x) => `<div class="notice notice-warn">${vindexT(x.tekst)}</div>`),
+      ...advarsler.map((x) => `<div class="notice notice-info">${vindexT(x.tekst)}</div>`),
+    ].join("");
+    const ugyldig = ugyldige.length > 0 || feilFunn.length > 0;
+    $("#provisjonLagre").disabled = lagrar || ugyldig;
+    return { nye, blokkert: ugyldig };
+  };
+
+  const lagre = async () => {
+    if (lagrar) return;
+    const { nye, blokkert } = kontroller();
+    if (blokkert) return;
+
+    // Berre radene som faktisk er endra. Ei gruppe kan ha endra ansatt, selvstendig eller begge.
+    const endra = {};
+    gruppeIds.forEach((id) => {
+      const gammal = t.grupper[id] || {};
+      const endraRad = {};
+      ["ansatt", "selvstendig"].forEach((type) => {
+        const lik = trinn.every((_, i) => tallAv(verdiAv(gammal[type], i)) === nye[id][type][i]);
+        if (!lik) endraRad[type] = nye[id][type];
+      });
+      if (Object.keys(endraRad).length) endra[id] = endraRad;
+    });
+    if (!Object.keys(endra).length) {
+      lukkModal();
+      melding("Ingen endringer å lagre.");
+      return;
+    }
+
+    const knapp = $("#provisjonLagre");
+    const avbryt = $("#provisjonAvbryt");
+    const svar = $("#provisjonSvar");
+    const av = app.brukar.navn;
+    const tid = new Date().toISOString();
+    lagrar = true;
+    knapp.disabled = true;
+    avbryt.disabled = true;
+    $$(".provisjonsfelt").forEach((f) => (f.readOnly = true));
+    const angre = () => {
+      lagrar = false;
+      avbryt.disabled = false;
+      $$(".provisjonsfelt").forEach((f) => (f.readOnly = false));
+      kontroller();
+    };
+
+    try {
+      if (!VINDEX_DEMOMODUS) {
+        const ref = fb.prisdataDoc("provisjon");
+        await fb.runTransaction(fb.db, async (tx) => {
+          // Transaksjonar les alltid frå serveren, og skrivinga skjer berre om lesinga står ved lag.
+          const ferskt = await tx.get(ref);
+          const data = ferskt.exists() ? ferskt.data() : null;
+          const naa = data && data.tabell
+            ? { tabell: data.tabell, utanProvisjon: data.utanProvisjon || [] }
+            : null;
+          if (!naa || !vindexLikTabell(naa, { tabell: utgangspunkt, utanProvisjon: utgangspunktUtan })) {
+            const konflikt = new Error("konflikt");
+            konflikt.konflikt = true;
+            throw konflikt;
+          }
+          tx.update(ref, vindexSatsOppdatering(endra, av, tid));
+        });
+      }
+      // Same endring i minnet som i databasen, så tala står rett uten ny innlasting.
+      VINDEX_DATASTATUS.provisjon = vindexSettProvisjon({
+        tabell: vindexSatsTabellMed(t, endra, av, tid),
+        utanProvisjon: [...VINDEX_UTAN_PROVISJON],
+      });
+    } catch (e) {
+      if (e && e.konflikt) {
+        // Minnet er gammalt. Hent det som står i databasen no, så neste opning viser rett.
+        try { await lastPrisdata(fb); } catch (_) { /* feilen blir vist via VINDEX_DATASTATUS */ }
+        svar.innerHTML = `<div class="notice notice-warn">${vindexT(konfliktTekst)}</div>`;
+        melding(konfliktTekst, "warn");
+        angre();
+        return;
+      }
+      const tekst = "Fikk ikke lagret satsene: " + (e && e.message ? e.message : e);
+      svar.innerHTML = `<div class="notice notice-warn">${vindexT(tekst)}</div>`;
+      melding(tekst, "warn");
+      angre();
+      return;
+    }
+    const antal = Object.keys(endra).length;
+    lukkModal();
+    teiknPrisdata();
+    melding(`Provisjonssatsene er lagret for ${antal} ${antal === 1 ? "varegruppe" : "varegrupper"}${
+      VINDEX_DEMOMODUS ? " (demo)" : ""}.`);
+  };
+
+  $$(".provisjonsfelt").forEach((f) => f.addEventListener("input", kontroller));
+  $("#provisjonAvbryt").addEventListener("click", lukkModal);
+  $("#provisjonLagre").addEventListener("click", lagre);
+  kontroller();
 }
 
 /**
@@ -3080,7 +3295,7 @@ async function kjorPersonimport() {
       if (VINDEX_DEMOMODUS) {
         app.seljarar.push({ ...data, id: "imp-" + Date.now() + "-" + inn, historikk });
       } else {
-        const { fb } = await import("./verktoy-felles.js?v=229d9ebf");
+        const { fb } = await import("./verktoy-felles.js?v=412bbd48");
         const ref = await fb.addDoc(fb.sellersCol(), data);
         await fb.setDoc(fb.omsetningDoc(ref.id), { historikk });
         app.seljarar.push({ ...data, id: ref.id, historikk });

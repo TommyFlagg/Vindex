@@ -268,6 +268,8 @@ function vindexTelleliste(varer, poster, val = {}) {
         enhet: v.enhet || "stk",
         lokasjon: lok,
         forventa: per[lok] || 0,
+        // Halvfabrikat blir talt i to: helfabrikat og halvfabrikat. Summen er heile antalet.
+        halvfabrikat: Boolean(v.halvfabrikat && (v.bestarAv || []).length),
       });
     });
   });
@@ -293,6 +295,8 @@ function vindexTellerorsler(rader, talte, val = {}) {
   const ut = [];
   (rader || []).forEach((r) => {
     const nokkel = `${r.artnr}|${r.lokasjon}`;
+    // Talte er alltid heile antalet. For halvfabrikat er det summen av helf. og halv.
+    // (skriv inn i telleskjemaet, som set summen på nøkkelen). Opplasting gir same total.
     const skrive = (talte || {})[nokkel];
     if (skrive === undefined || skrive === null || skrive === "") return;
     const talt = parseFloat(skrive);
@@ -824,7 +828,7 @@ function vindexSaldoPerLokasjon(poster, artnr, val = {}) {
  * inneheld seg sjølv, direkte eller gjennom tre ledd, ville elles gått i ring
  * til nettlesaren gav opp.
  */
-function vindexStrukturKostpris(artnr, varer, kostprisFor, sett = []) {
+function vindexStrukturKostpris(artnr, varer, kostprisFor, sett = [], medUtelat = false) {
   const vare = (varer || {})[String(artnr)];
   const eiga = kostprisFor ? parseFloat(kostprisFor(artnr)) || 0 : 0;
 
@@ -835,14 +839,19 @@ function vindexStrukturKostpris(artnr, varer, kostprisFor, sett = []) {
     return { artnr, kostpris: 0, delar: [], samansett: true, ring: true };
 
   const vidare = sett.concat([String(artnr)]);
+  // Halvfabrikat-verdien (medUtelat) reknar utan dei underartiklane som er tekne ut av kostverdien.
+  // Helfabrikat-verdien og beholdninga reknar alltid med heile strukturen.
+  const utelatt = medUtelat && vare.halvfabrikat ? (vare.utelatKostverdi || []).map(String) : [];
   const delar = vare.bestarAv.map((d) => {
-    const under = vindexStrukturKostpris(d.artnr, varer, kostprisFor, vidare);
+    const under = vindexStrukturKostpris(d.artnr, varer, kostprisFor, vidare, medUtelat);
     const antall = parseFloat(d.antall) || 0;
+    const ut = utelatt.includes(String(d.artnr));
     return {
       artnr: d.artnr,
       antall,
       kostpris: under.kostpris,
-      sum: Math.round(antall * under.kostpris * 10000) / 10000,
+      sum: ut ? 0 : Math.round(antall * under.kostpris * 10000) / 10000,
+      utelatt: ut,
       delar: under.delar,
       ring: under.ring || false,
     };

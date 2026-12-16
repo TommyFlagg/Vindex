@@ -2780,3 +2780,12 @@ body.tema-mork .miljomerke.har-logo { background: #fff; border-color: rgba(255,2
    ferdig utfylt, og skal sjå slik ut. */
 .sprossefigur .sp-ufullstendig { stroke-dasharray: 4 3; opacity: 0.75; }
 .sprosselinje .sprossefigurboks { position: relative; }
+
+/* Satsene for provisjon: smale talfelt i ei tabell som kan rullast sideveges. */
+.provisjon-rutenett { overflow-x: auto; }
+.provisjonsfelt {
+  width: 4.6rem; text-align: right; font: inherit; padding: .2rem .35rem;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: inherit;
+}
+.provisjonsfelt.invalid { border-color: var(--bad); }
+.provisjonsgruppe { text-align: left; white-space: nowrap; vertical-align: middle; }
