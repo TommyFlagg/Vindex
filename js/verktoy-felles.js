@@ -946,7 +946,11 @@ export function skrivUtDel(el, tittel, undertittel = "") {
     { day: "2-digit", month: "2-digit", year: "numeric" });
   boks.innerHTML = `<div class="utskriftshovud"><h1>${vindexT(tittel)}</h1>
     <p>${vindexT(undertittel ? undertittel + " · " : "")}${dato} · Vindex AS</p></div>`;
-  boks.appendChild(el.cloneNode(true));
+  // Elementet kan ha vore skjult på skjermen (klassen «hidden»). Kopien skal skrivast ut,
+  // så den klassen blir teken bort, elles blir heile innhaldet borte på papiret.
+  const kopi = el.cloneNode(true);
+  kopi.classList.remove("hidden");
+  boks.appendChild(kopi);
   // Eit søkefelt på papir er ein tom firkant. Det same er ein knapp.
   boks.querySelectorAll("button, input, select, textarea, .knapperad, .fanerad")
       .forEach((n) => n.remove());

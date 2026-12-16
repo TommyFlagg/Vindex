@@ -311,13 +311,80 @@ function vindexTellerorsler(rader, talte, val = {}) {
   return ut;
 }
 
+/**
+ * Telleliste frå eit regneark, limt inn som tekst. Tabulator eller semikolon mellom kolonnene.
+ *
+ * Overskrifta er valfri. Finst ho, blir kolonnene funne på namnet (art, lokasjon, antall).
+ * Finst ho ikkje, er rekkjefølgja artikkelnummer, lokasjon, antall. Har linja berre to felt,
+ * er det artikkelnummer og antall, og lokasjonen blir den som står på varekortet.
+ *
+ * Same artikkel og lokasjon fleire gonger blir lagt saman, for telleren kan ha fleire ark.
+ * Systemet tolkar etter beste evne. Det som ikkje kan tolkast, blir lista opp, og ingen
+ * tal blir ført før nokon har sett over dei.
+ *
+ * Returnerer { summer: { "artnr|lokasjon": talt }, antallLinjer, ukjende: [artnr], feil: [{ linje }] }.
+ */
+function vindexLesTelleliste(tekst, varer, poster) {
+  const linjer = String(tekst || "").split(/\r?\n/).filter((l) => l.trim() !== "");
+  const del = (l) => (l.includes("\t") ? l.split("\t") : l.split(";")).map((c) => c.trim());
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-zæøå0-9]/g, "");
+  const kjende = new Map((varer || []).map((v) => [String(v.artnr), v]));
+  const lokNamn = new Map();
+  vindexLokasjonsliste(Object.fromEntries((varer || []).map((v) => [v.artnr, v])), poster || [])
+    .forEach((s) => lokNamn.set(String(s.lokasjon).toLowerCase(), s.lokasjon));
+
+  const forste = linjer.length ? del(linjer[0]).map(norm) : [];
+  const finn = (...navn) => forste.findIndex((c) => navn.some((n) => c === n || c.startsWith(n)));
+  const ia = finn("artnr", "art", "vindexart");
+  const il = finn("lokasjon", "lok");
+  const ian = finn("antall", "talt");
+  const harOverskrift = ia >= 0 || ian >= 0;
+  const start = harOverskrift ? 1 : 0;
+
+  const summer = {};
+  const ukjende = new Set();
+  const feil = [];
+  let antallLinjer = 0;
+  linjer.slice(start).forEach((linje) => {
+    const c = del(linje);
+    let cA = 0, cL = 1, cN = 2;
+    if (harOverskrift) {
+      cA = Math.max(ia, 0);
+      cL = il;
+      cN = ian >= 0 ? ian : 2;
+    } else if (c.length === 2) {
+      cL = null;
+      cN = 1;
+    }
+    const artnr = String(c[cA] || "").replace(/\s+/g, "");
+    const antall = parseFloat(String(c[cN] ?? "").replace(/\s/g, "").replace(",", "."));
+    if (!artnr || !isFinite(antall)) { feil.push({ linje }); return; }
+    const v = kjende.get(artnr);
+    if (!v) { ukjende.add(artnr); return; }
+    const rått = cL === null || cL === undefined ? "" : String(c[cL] || "").trim();
+    const lok = rått ? (lokNamn.get(rått.toLowerCase()) || rått) : (v.lokasjon || "");
+    const nokkel = `${artnr}|${lok}`;
+    summer[nokkel] = (summer[nokkel] || 0) + antall;
+    antallLinjer += 1;
+  });
+  return { summer, antallLinjer, ukjende: [...ukjende], feil };
+}
+
 /** Lokasjonane som finst, med kor mange artiklar som står på kvar. */
-function vindexLokasjonsliste(varer, poster) {
+function vindexLokasjonsliste(varer, poster, { beholdning = false, medStruktur = false } = {}) {
   const tel = {};
   Object.values(varer || {}).forEach((v) => {
     if (!v || v.lagervare === false) return;
-    vindexStader(v, vindexSaldoPerLokasjon(poster, v.artnr))
-      .forEach((lok) => (tel[lok] = (tel[lok] || 0) + 1));
+    // Strukturvarer blir ikkje lista i beholdninga med mindre medStruktur er valt. Då telst
+    // dei ikkje, slik at talet ved lokasjonen er det same som det som står i lista.
+    if (beholdning && !medStruktur && vindexErStrukturvare(v)) return;
+    const per = vindexSaldoPerLokasjon(poster, v.artnr);
+    vindexStader(v, per).forEach((lok) => {
+      // I beholdninga er «uten lokasjon» berre artiklar som faktisk har saldo utan lokasjon.
+      // Ein artikkel med null og utan lokasjon på varekortet står ingen stad.
+      if (beholdning && lok === "" && !per[""]) return;
+      tel[lok] = (tel[lok] || 0) + 1;
+    });
   });
   return Object.keys(tel)
     .sort((a, b) => String(a).localeCompare(String(b), "nb"))
@@ -371,9 +438,10 @@ function vindexBeholdningsliste(varer, poster, val = {}) {
   const rader = [];
   Object.values(varer || {}).forEach((v) => {
     if (!v || v.lagervare === false) return;
-    // Strukturvarer blir ikkje lista. Verdien deira står i eiga linje per lokasjon,
-    // sjå vindexStrukturSummer.
-    if (vindexErStrukturvare(v)) return;
+    // Strukturvarer blir berre lista når medStruktur er valt. Elles står verdien deira i
+    // éi linje per lokasjon, sjå vindexStrukturSummer.
+    const struktur = vindexErStrukturvare(v);
+    if (struktur && !val.medStruktur) return;
     const per = vindexSaldoPerLokasjon(poster, v.artnr);
     const kostpris = vindexKostprisNaa(varer, v);
     vindexStader(v, per).forEach((lok) => {
@@ -388,6 +456,7 @@ function vindexBeholdningsliste(varer, poster, val = {}) {
         kostpris,
         kostverdi: saldo * kostpris,
         salgsverdi: saldo * (parseFloat(v.veilPris) || 0),
+        struktur,
       });
     });
   });
@@ -414,7 +483,8 @@ function vindexStrukturSummer(varer, poster, val = {}) {
     Object.entries(per).forEach(([lok, saldo]) => {
       if (!saldo) return;
       if (valde && !valde.has(lok)) return;
-      const s = (ut[lok] = ut[lok] || { lokasjon: lok, kostverdi: 0, salgsverdi: 0 });
+      const s = (ut[lok] = ut[lok] || { lokasjon: lok, antall: 0, kostverdi: 0, salgsverdi: 0 });
+      s.antall += 1;
       s.kostverdi += saldo * kostpris;
       s.salgsverdi += saldo * (parseFloat(v.veilPris) || 0);
     });
