@@ -962,7 +962,7 @@ function tellearkHtml(rader, blind) {
     const nyLokasjon = r.lokasjon !== foregaaende;
     foregaaende = r.lokasjon;
     return `${nyLokasjon
-      ? `<tr class="tellelokasjon"><td colspan="${blind ? 5 : 6}"><strong>${
+      ? `<tr class="tellelokasjon"><td colspan="${blind ? 6 : 7}"><strong>${
           r.lokasjon ? vindexT(r.lokasjon) : "Uten lokasjon"}</strong></td></tr>`
       : ""}
       <tr>
@@ -970,6 +970,7 @@ function tellearkHtml(rader, blind) {
         <td>${vindexT(r.benevning)}</td>
         <td>${vindexT(r.enhet)}</td>
         ${blind ? "" : `<td class="hgr">${tal(r.forventa)}</td>`}
+        <td>${r.lokasjon ? vindexT(r.lokasjon) : "Uten lokasjon"}</td>
         <td class="tellefelt"></td>
         <td class="tellefelt"></td>
       </tr>`;
@@ -977,7 +978,7 @@ function tellearkHtml(rader, blind) {
   return `<table class="tabell telleark">
     <thead><tr><th>Artnr</th><th>Benevning</th><th>Enhet</th>
       ${blind ? "" : '<th class="hgr">Forventet</th>'}
-      <th>Talt antall</th><th>Merknad</th></tr></thead>
+      <th>Under lokasjon</th><th>Talt antall</th><th>Merknad</th></tr></thead>
     <tbody>${linjer}</tbody>
   </table>
   <p style="margin-top:1.5rem">Telt av: ______________________________
