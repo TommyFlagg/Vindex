@@ -1113,6 +1113,50 @@ function tellelinjerForOpplasting(varekart) {
   return alle;
 }
 
+/**
+ * Varekort som ikkje stemmer med beholdninga.
+ * «rettes»: artiklar som står på éin lokasjon i beholdninga, der varekortet seier ein annan eller ingen.
+ * «flere»: artiklar med beholdning på fleire lokasjonar (også «uten lokasjon» i tillegg til ein lokasjon).
+ * Då veit vi ikkje kva som er rett før dei er talt. Ein kan ikkje rette dei automatisk.
+ */
+function kortAvvik(varer, poster, berørte = null) {
+  const rettes = [];
+  const flere = [];
+  (varer || []).forEach((v) => {
+    if (!v || v.lagervare === false || vindexErStrukturvare(v)) return;
+    if (berørte && !berørte.has(String(v.artnr))) return;
+    const per = vindexSaldoPerLokasjon(poster, v.artnr);
+    const ikkjeNull = Object.keys(per).filter((k) => per[k]);
+    if (ikkjeNull.length > 1) {
+      flere.push({ artnr: v.artnr, benevning: v.benevning || "", lokasjonar: ikkjeNull });
+      return;
+    }
+    const til = vindexEinLokasjon(per);
+    const kort = v.lokasjon || "";
+    if (til && til !== "" && til !== kort) {
+      rettes.push({ artnr: v.artnr, benevning: v.benevning || "", fra: kort, til });
+    }
+  });
+  return { rettes, flere };
+}
+
+/** Set lokasjonen på varekorta. Berre lokasjonen blir endra. Returnerer talet på varekort. */
+async function rettVarekort(liste) {
+  if (!liste.length) return 0;
+  if (!VINDEX_DEMOMODUS) {
+    for (let i = 0; i < liste.length; i += 400) {
+      const batch = fb.writeBatch(fb.db);
+      liste.slice(i, i + 400).forEach((r) => batch.set(fb.vareDoc(r.artnr), { lokasjon: r.til }, { merge: true }));
+      await batch.commit();
+    }
+  }
+  liste.forEach((r) => {
+    const v = lagerdata.varer.find((x) => String(x.artnr) === String(r.artnr));
+    if (v) v.lokasjon = r.til;
+  });
+  return liste.length;
+}
+
 /** Åpnar limboksen for telleliste. Tala blir sette inn i beholdninga, ikkje førte. */
 function opneTellelisteOpplasting() {
   let funnet = null;
@@ -1141,10 +1185,24 @@ function opneTellelisteOpplasting() {
   $("#tl_tekst").addEventListener("input", vis);
   $("#tl_avbryt").addEventListener("click", lukkModal);
   $("#tl_bruk").addEventListener("click", () => {
+    // Talt på ein lokasjon er heile lageret til artikkelen. Då skal «uten lokasjon» vere 0,
+    // elles blir ein negativ saldo der stå att. Det blir vist i lista, så Magnus kan endre det.
+    const nullet = [];
+    Object.keys(funnet.summer).forEach((k) => {
+      const i = k.indexOf("|");
+      const artnr = k.slice(0, i);
+      const lok = k.slice(i + 1);
+      if (lok === "" || `${artnr}|` in funnet.summer) return;
+      if (vindexSaldoPerLokasjon(lagerdata.poster, artnr)[""]) {
+        funnet.summer[`${artnr}|`] = 0;
+        nullet.push(artnr);
+      }
+    });
     beholdtal = { ...beholdtal, ...funnet.summer };
     lukkModal();
     if (beholdEl) teiknBeholdning(beholdEl);
-    melding("Tallene er lagt inn i beholdninga. Kontroller avvikene før du fører.");
+    melding("Tallene er lagt inn i beholdninga. Kontroller avvikene før du fører."
+      + (nullet.length ? ` ${tal(nullet.length)} artiklar med beholdning uten lokasjon er satt til 0 der dei er talt.` : ""));
   });
 }
 
@@ -1185,9 +1243,20 @@ async function forOpplastetTelling() {
     return;
   }
   if (!VINDEX_DEMOMODUS) await lastLager();
+  // Varekort for artiklane som er talt, får lokasjonen beholdninga no står på, når det er éin.
+  const berørte = new Set(ferdige.map((r) => String(r.artnr)));
+  let kortRettet = 0;
+  let kortFeil = "";
+  try {
+    kortRettet = await rettVarekort(kortAvvik(lagerdata.varer, lagerdata.poster, berørte).rettes);
+  } catch (e) {
+    console.error(e);
+    kortFeil = " Varekortene fikk ikkje ny lokasjon: " + (e && e.message ? e.message : e);
+  }
   beholdtal = {};
   teiknLagerside();
-  melding(`Varetelling ført: ${tal(inn)} rettelser.`);
+  melding(`Varetelling ført: ${tal(inn)} rettelser.${kortRettet ? ` Lokasjon er satt på ${tal(kortRettet)} varekort.` : ""}${kortFeil}`,
+    kortFeil ? "warn" : undefined);
 }
 
 function teiknBeholdning(el) {
@@ -1250,6 +1319,8 @@ function teiknBeholdning(el) {
     return beholdtal[k] !== undefined && !synlige.has(k) && valde.includes(r.lokasjon)
       && beholdTreff(r, sok);
   });
+  // Varekort som ikkje stemmer med beholdninga. Dei som står på éin lokasjon, kan rettast.
+  const avvik = kortAvvik(lagerdata.varer, lagerdata.poster);
 
   el.innerHTML = `
     <div class="panel">
@@ -1281,6 +1352,13 @@ function teiknBeholdning(el) {
           ${beholdVisStruktur ? "checked" : ""}> Vis strukturvarer som egne rader
           <span class="hint">— av: verdien står som én linje per lokasjon. På: hver strukturvare står i listen.</span></label>
       </div>
+      ${avvik.rettes.length || avvik.flere.length ? `<div class="notice ${avvik.flere.length ? "notice-warn" : ""} mt-2">
+        <strong>Varekort som ikkje stemmer med beholdninga.</strong>
+        ${avvik.rettes.length ? `<br>${tal(avvik.rettes.length)} artiklar står på éin lokasjon i beholdninga, men ikkje der varekortet seier.
+          <div class="knapperad mt-1"><button class="btn btn-sm" id="rettKort">Sett lokasjon på ${tal(avvik.rettes.length)} varekort</button></div>` : ""}
+        ${avvik.flere.length ? `<br>${tal(avvik.flere.length)} artiklar har beholdning på fleire lokasjonar, eller både på ein lokasjon og uten lokasjon.
+          Dei må tellast før varekortet kan rettast: ${avvik.flere.slice(0, 12).map((f) => `<code>${vindexT(f.artnr)}</code>`).join(" ")}${avvik.flere.length > 12 ? " …" : ""}` : ""}
+      </div>` : ""}
       ${!valde.length ? `<div class="notice mt-2">Velg minst én lokasjon for å se beholdningen.</div>`
         : !grupper.length ? `<div class="notice mt-2">${sok ? "Ingen treff på søket." : "Ingen bevegelser registrert ennå."}</div>` : `
       <table class="tabell mt-2">
@@ -1362,6 +1440,17 @@ function teiknBeholdning(el) {
   $("#beholdStruktur").addEventListener("change", (e) => {
     beholdVisStruktur = e.target.checked;
     teikn();
+  });
+  if ($("#rettKort")) $("#rettKort").addEventListener("click", async () => {
+    if (!window.confirm(`Sett lokasjonen fra beholdninga på ${avvik.rettes.length} varekort? Det endrer bare lokasjonen.`)) return;
+    try {
+      const n = await rettVarekort(avvik.rettes);
+      melding(`Lokasjon er satt på ${tal(n)} varekort.`);
+      teikn();
+    } catch (e) {
+      console.error(e);
+      melding("Fikk ikkje oppdatert varekorta: " + (e && e.message ? e.message : e), "warn");
+    }
   });
   // Søkefeltet blir teikna på nytt for kvar tast. Då må fokus og markøren komme attende.
   const sokefelt = $("#beholdSok");
