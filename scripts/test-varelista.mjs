@@ -4,7 +4,7 @@ import vm from "node:vm";
 const kjelde = fs.readFileSync("js/lagerside.js", "utf8");
 const a = kjelde.indexOf("function trefflista()");
 const b = kjelde.indexOf("\n}\n", a) + 3;
-const ctx = { sok: "", berreLagervarer: false, lagerdata: { varer: [
+const ctx = { sok: "", berreLagervarer: false, lokfilter: "", lagerdata: { varer: [
   { artnr: "1001", benevning: "Skrue 4x40", leverandor: "Stavik Trevare" },
   { artnr: "1002", benevning: "Plate", leverandor: "Annen leverandør" },
   { artnr: "1003", benevning: "Trebjelke Stavik", leverandor: "" },

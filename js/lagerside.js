@@ -13,8 +13,8 @@
 
 import {
   $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel,
-} from "./verktoy-felles.js?v=9c45364d";
-import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=9ff23031";
+} from "./verktoy-felles.js?v=229d9ebf";
+import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=0b80b184";
 
 // Alt som er henta, samla ein stad. Fyllast i lastLager og lesast av resten.
 const VINDEX_KOSTFAKTORDOK = "_kostfaktor";
@@ -1082,14 +1082,120 @@ function opneMinstelager() {
 // Kva lokasjonar beholdninga viser. null er alle, og då følgjer nye lokasjonar
 // med av seg sjølve. Ei tom liste er ingen.
 let beholdval = { lokasjonar: null };
+// Talt antall frå opplasta telleliste, nøkla på «artnr|lokasjon». Ligg her til Magnus har
+// sett over dei og trykt «Før rettelser», slik at ingenting blir ført før det.
+let beholdtal = {};
+let beholdEl = null;
+// Av som standard: strukturvarene står som ei linje per lokasjon. Avhukinga viser dei som rader.
+let beholdVisStruktur = false;
+
+// Alle linjene som kan teljast: beholdninga for alle lokasjonar, og dei opplasta linjene
+// som ikkje står der (til dømes ein artikkel med null på lageret).
+function tellelinjerForOpplasting(varekart) {
+  const alle = vindexBeholdningsliste(varekart, lagerdata.poster, {})
+    .map((r) => ({ ...r, forventa: r.saldo }));
+  const kjent = new Set(alle.map((r) => `${r.artnr}|${r.lokasjon}`));
+  Object.keys(beholdtal).forEach((k) => {
+    if (kjent.has(k)) return;
+    const i = k.indexOf("|");
+    const artnr = k.slice(0, i);
+    const lok = k.slice(i + 1);
+    const v = lagerdata.varer.find((x) => String(x.artnr) === artnr) || {};
+    const saldo = vindexSaldoPerLokasjon(lagerdata.poster, artnr)[lok] || 0;
+    alle.push({ artnr, lokasjon: lok, benevning: v.benevning || "", saldo, forventa: saldo });
+  });
+  return alle;
+}
+
+/** Åpnar limboksen for telleliste. Tala blir sette inn i beholdninga, ikkje førte. */
+function opneTellelisteOpplasting() {
+  let funnet = null;
+  opneModal("Last opp telleliste", `
+    <p class="hint">Lim inn telllista frå regnearket: artikkelnummer, lokasjon og talt antall.
+      Tabulator eller semikolon mellom kolonnene. Overskrift er valgfri. Mangler lokasjonen,
+      blir det lokasjonen på varekortet. Same artikkel og lokasjon blir lagt saman.
+      Tala blir sette inn i beholdninga, der Magnus retter før noe blir ført.</p>
+    <div class="field"><label for="tl_tekst">Limt inn</label>
+      <textarea id="tl_tekst" style="min-height:160px;font-family:monospace;font-size:12px"></textarea></div>
+    <div id="tl_svar"></div>`,
+    `<button class="btn" id="tl_bruk" disabled>Bruk tallene</button>
+     <button class="btn btn-ghost" id="tl_avbryt">Avbryt</button>`);
+
+  const vis = () => {
+    funnet = vindexLesTelleliste($("#tl_tekst").value, lagerdata.varer, lagerdata.poster);
+    const par = Object.keys(funnet.summer).length;
+    const varsel = funnet.ukjende.length || funnet.feil.length;
+    $("#tl_svar").innerHTML = `<div class="notice ${varsel ? "notice-warn" : "notice-good"} mt-2">
+      <strong>${tal(funnet.antallLinjer)} linjer lest, ${tal(par)} artikkel og lokasjon.</strong>
+      ${funnet.ukjende.length ? `<br>Ukjende artikkelnummer: ${funnet.ukjende.map((n) => `<code>${vindexT(n)}</code>`).join(" ")}` : ""}
+      ${funnet.feil.length ? `<br>Ikkje tolka (${tal(funnet.feil.length)}): ${funnet.feil.slice(0, 10).map((f) => `<code>${vindexT(f.linje)}</code>`).join(" ")}` : ""}
+    </div>`;
+    $("#tl_bruk").disabled = !par;
+  };
+  $("#tl_tekst").addEventListener("input", vis);
+  $("#tl_avbryt").addEventListener("click", lukkModal);
+  $("#tl_bruk").addEventListener("click", () => {
+    beholdtal = { ...beholdtal, ...funnet.summer };
+    lukkModal();
+    if (beholdEl) teiknBeholdning(beholdEl);
+    melding("Tallene er lagt inn i beholdninga. Kontroller avvikene før du fører.");
+  });
+}
+
+/**
+ * Fører dei opplasta tala som telle-bevegelsar, éi for kvar linje med avvik. Same regel som
+ * den vanlege tellinga: det som blir ført, er differansen, ikkje det talde talet.
+ * Magnus har sett over tala før han trykker, og bekreftinga viser kor mange rettelsar det blir.
+ */
+async function forOpplastetTelling() {
+  const varekart = {};
+  lagerdata.varer.forEach((v) => (varekart[v.artnr] = v));
+  const dato = new Date().toLocaleDateString("nb-NO");
+  const ferdige = vindexTellerorsler(tellelinjerForOpplasting(varekart), beholdtal,
+    { ref: `Varetelling ${dato} (opplasting)` });
+  if (!ferdige.length) { melding("Ingen avvik å føre.", "warn"); return; }
+  if (!window.confirm(`Før ${ferdige.length} rettelser? De blir ført som bevegelser, og de blir ikkje slette.`)) return;
+
+  let inn = 0;
+  try {
+    if (VINDEX_DEMOMODUS) {
+      ferdige.forEach((r) => lagerdata.poster.push({ id: "t" + Math.random(), ...r }));
+      inn = ferdige.length;
+    } else {
+      for (let i = 0; i < ferdige.length; i += 150) {
+        const bolk = ferdige.slice(i, i + 150);
+        const batch = fb.writeBatch(fb.db);
+        bolk.forEach((r) => batch.set(fb.doc(fb.lagerpostCol()), r));
+        await batch.commit();
+        inn += bolk.length;
+      }
+    }
+  } catch (e) {
+    console.error(e);
+    // Det som er ført, er ført. Vi les inn at saldoen på nytt, så ein ny prøve ikkje fører det to gonger.
+    if (!VINDEX_DEMOMODUS) await lastLager();
+    melding(`Stoppet etter ${tal(inn)} av ${tal(ferdige.length)} rettelser: ${e && e.message ? e.message : e}`, "warn");
+    teiknLagerside();
+    return;
+  }
+  if (!VINDEX_DEMOMODUS) await lastLager();
+  beholdtal = {};
+  teiknLagerside();
+  melding(`Varetelling ført: ${tal(inn)} rettelser.`);
+}
 
 function teiknBeholdning(el) {
   const varekart = {};
   lagerdata.varer.forEach((v) => (varekart[v.artnr] = { ...v, kostpris: kostprisFor(v.artnr) }));
-  const stader = vindexLokasjonsliste(varekart, lagerdata.poster);
+  const stader = vindexLokasjonsliste(varekart, lagerdata.poster,
+    { beholdning: true, medStruktur: beholdVisStruktur });
   const valde = beholdval.lokasjonar || stader.map((s) => s.lokasjon);
-  const rader = vindexBeholdningsliste(varekart, lagerdata.poster, { lokasjonar: valde });
-  const strukturar = vindexStrukturSummer(varekart, lagerdata.poster, { lokasjonar: valde });
+  const rader = vindexBeholdningsliste(varekart, lagerdata.poster,
+    { lokasjonar: valde, medStruktur: beholdVisStruktur });
+  // Når strukturvarene står som egne rader, er verdien deira allereie med, og då skal
+  // linja «Strukturvarer (ikke listet)» bort, elles blir verdien telt to gonger.
+  const strukturar = beholdVisStruktur ? []
+    : vindexStrukturSummer(varekart, lagerdata.poster, { lokasjonar: valde });
 
   // Éi gruppe per lokasjon, så kvar lokasjon får si eiga sum, og totalen står til slutt.
   // Strukturvarene blir ikkje lista, men verdien deira står på lokasjonen sin.
@@ -1119,6 +1225,21 @@ function teiknBeholdning(el) {
   }), { kostverdi: 0, salgsverdi: 0 });
   // Saldo kan vere stykk og meter i same liste. Heile tal blir viste heile.
   const talSaldo = (n) => (Number.isInteger(n) ? tal(n) : tal(n, 2));
+  beholdEl = el;
+  // Talt-feltet og avviket for éi linje. Kvar linje har sin nøkkel, så tala blir ståande.
+  const talCelle = (r) => {
+    const k = `${r.artnr}|${r.lokasjon}`;
+    const har = beholdtal[k] !== undefined && beholdtal[k] !== "";
+    return `<td class="hgr"><input type="number" step="0.01" inputmode="decimal" class="minsteinn"
+        data-beholdtal="${vindexT(k)}" value="${har ? vindexT(String(beholdtal[k])) : ""}"></td>
+      <td class="hgr">${har ? talSaldo(beholdtal[k] - (r.saldo || 0)) : '<span class="hint">—</span>'}</td>`;
+  };
+  // Opplasta linjer som ikkje står i beholdninga for dei valde lokasjonane.
+  const synlige = new Set(rader.map((r) => `${r.artnr}|${r.lokasjon}`));
+  const ekstra = tellelinjerForOpplasting(varekart).filter((r) => {
+    const k = `${r.artnr}|${r.lokasjon}`;
+    return beholdtal[k] !== undefined && !synlige.has(k) && valde.includes(r.lokasjon);
+  });
 
   el.innerHTML = `
     <div class="panel">
@@ -1143,37 +1264,61 @@ function teiknBeholdning(el) {
           <button class="btn btn-ghost btn-sm" id="beholdAlle">Velg alle</button>
           <button class="btn btn-ghost btn-sm" id="beholdIngen">Velg ingen</button>
         </div>
+        <label class="hakelinje mt-1"><input type="checkbox" id="beholdStruktur"
+          ${beholdVisStruktur ? "checked" : ""}> Vis strukturvarer som egne rader
+          <span class="hint">— av: verdien står som én linje per lokasjon. På: hver strukturvare står i listen.</span></label>
       </div>
       ${!valde.length ? `<div class="notice mt-2">Velg minst én lokasjon for å se beholdningen.</div>`
         : !grupper.length ? `<div class="notice mt-2">Ingen bevegelser registrert ennå.</div>` : `
       <table class="tabell mt-2">
         <thead><tr><th>Artnr</th><th>Benevning</th><th>Lokasjon</th>
-          <th class="hgr">Saldo</th><th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th></tr></thead>
+          <th class="hgr">Saldo</th><th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th>
+          <th class="hgr">Talt</th><th class="hgr">Avvik</th></tr></thead>
         <tbody>${grupper.map((g) => `
           ${g.rader.map((r) => `<tr>
-            <td><code>${vindexT(r.artnr)}</code></td>
-            <td>${vindexT(r.benevning)}</td>
+            <td><a href="#" class="lenke" data-varekort="${vindexT(r.artnr)}"><code>${vindexT(r.artnr)}</code></a></td>
+            <td>${vindexT(r.benevning)}${r.struktur ? ' <span class="hint">(strukturvare)</span>' : ""}</td>
             <td>${vindexT(r.lokasjon || "uten lokasjon")}</td>
             <td class="hgr">${talSaldo(r.saldo)}</td>
             <td class="hgr">${kroner(r.kostverdi)}</td>
             <td class="hgr">${kroner(r.salgsverdi)}</td>
+            ${talCelle(r)}
           </tr>`).join("")}
-          ${g.struktur ? `<tr><td colspan="4">Strukturvarer (ikke listet)</td>
+          ${g.struktur ? `<tr><td colspan="4">Strukturvarer (ikke listet): ${tal(g.struktur.antall)} artikler med beholdning. Verdien står her, og delane står i listen over.</td>
             <td class="hgr">${kroner(g.struktur.kostverdi)}</td>
-            <td class="hgr">${kroner(g.struktur.salgsverdi)}</td></tr>` : ""}
+            <td class="hgr">${kroner(g.struktur.salgsverdi)}</td><td></td><td></td></tr>` : ""}
           <tr><td colspan="4"><strong>Sum ${vindexT(g.lokasjon || "uten lokasjon")}</strong></td>
             <td class="hgr"><strong>${kroner(g.kostverdi)}</strong></td>
-            <td class="hgr"><strong>${kroner(g.salgsverdi)}</strong></td></tr>`).join("")}
+            <td class="hgr"><strong>${kroner(g.salgsverdi)}</strong></td><td></td><td></td></tr>`).join("")}
           <tr><td colspan="4"><strong>Sum alle valgte lokasjoner</strong></td>
             <td class="hgr"><strong>${kroner(totalt.kostverdi)}</strong></td>
-            <td class="hgr"><strong>${kroner(totalt.salgsverdi)}</strong></td></tr>
+            <td class="hgr"><strong>${kroner(totalt.salgsverdi)}</strong></td><td></td><td></td></tr>
         </tbody>
       </table>`}
+      ${ekstra.length ? `<h3 class="mt-2">Fra telleliste, ikke i beholdningen</h3>
+        <table class="tabell mt-1">
+          <thead><tr><th>Artnr</th><th>Benevning</th><th>Lokasjon</th>
+            <th class="hgr">Saldo</th><th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th>
+            <th class="hgr">Talt</th><th class="hgr">Avvik</th></tr></thead>
+          <tbody>${ekstra.map((r) => `<tr>
+            <td><code>${vindexT(r.artnr)}</code></td>
+            <td>${vindexT(r.benevning)}</td>
+            <td>${vindexT(r.lokasjon || "uten lokasjon")}</td>
+            <td class="hgr">${talSaldo(r.saldo)}</td><td></td><td></td>
+            ${talCelle(r)}
+          </tr>`).join("")}</tbody>
+        </table>` : ""}
       <div class="knapperad mt-2">
         <button class="btn btn-ghost btn-sm" id="nyTelling">Registrer telling</button>
+        <button class="btn btn-ghost btn-sm" id="lastTelleliste">Last opp telleliste</button>
+        ${Object.keys(beholdtal).length ? `<button class="btn btn-sm" id="forTelling"${
+          vindexTellerorsler(tellelinjerForOpplasting(varekart), beholdtal).length ? "" : " disabled"}>Før ${
+          tal(vindexTellerorsler(tellelinjerForOpplasting(varekart), beholdtal).length)} rettelser</button>
+          <button class="btn btn-ghost btn-sm" id="tomTelling">Tøm opplastingen</button>` : ""}
       </div>
     </div>`;
   $("#nyTelling").addEventListener("click", opneTelling);
+  $("#lastTelleliste").addEventListener("click", opneTellelisteOpplasting);
 
   const teikn = () => teiknBeholdning(el);
   $$("[data-beholdlok]").forEach((h) =>
@@ -1184,6 +1329,26 @@ function teiknBeholdning(el) {
       teikn();
     })
   );
+  // Artikkelnummeret i beholdninga opnar varekortet, så du slepp å leite etter artikkelen.
+  $$("[data-varekort]").forEach((a) =>
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      opneVare(a.dataset.varekort);
+    })
+  );
+  $$("[data-beholdtal]").forEach((inp) =>
+    inp.addEventListener("change", () => {
+      const k = inp.dataset.beholdtal;
+      if (inp.value === "") delete beholdtal[k]; else beholdtal[k] = parseFloat(inp.value);
+      teikn();
+    })
+  );
+  if ($("#tomTelling")) $("#tomTelling").addEventListener("click", () => { beholdtal = {}; teikn(); });
+  if ($("#forTelling")) $("#forTelling").addEventListener("click", forOpplastetTelling);
+  $("#beholdStruktur").addEventListener("change", (e) => {
+    beholdVisStruktur = e.target.checked;
+    teikn();
+  });
   $("#beholdAlle").addEventListener("click", () => { beholdval.lokasjonar = null; teikn(); });
   $("#beholdIngen").addEventListener("click", () => { beholdval.lokasjonar = []; teikn(); });
 }

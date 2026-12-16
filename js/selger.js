@@ -19,8 +19,8 @@ import {
   lastData, startDemo, tid, datoTekst, nesteAvtale,
   lagreLead, melding, opneModal, lukkModal, skrivUtDialog, demoLagreOrdre, demoNullstill,
   lagreKladd, hentKladd, slettKladd, kladdlagrar, sidanTekst,
-} from "./verktoy-felles.js?v=9c45364d";
-import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=e0f13850";
+} from "./verktoy-felles.js?v=229d9ebf";
+import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=21a75876";
 
 settTeiknar(() => teiknAlt());
 settOppstart(() => visVerktoy());
