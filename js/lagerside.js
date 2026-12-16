@@ -1089,6 +1089,11 @@ let beholdtal = {};
 let beholdEl = null;
 // Av som standard: strukturvarene står som ei linje per lokasjon. Avhukinga viser dei som rader.
 let beholdVisStruktur = false;
+// Søket i beholdninga. Det filtrerer på artikkelnummer og benevning, og summene følger lista.
+let beholdsok = "";
+const beholdTreff = (r, s) => !s
+  || String(r.artnr).toLowerCase().includes(s)
+  || String(r.benevning || "").toLowerCase().includes(s);
 
 // Alle linjene som kan teljast: beholdninga for alle lokasjonar, og dei opplasta linjene
 // som ikkje står der (til dømes ein artikkel med null på lageret).
@@ -1191,11 +1196,14 @@ function teiknBeholdning(el) {
   const stader = vindexLokasjonsliste(varekart, lagerdata.poster,
     { beholdning: true, medStruktur: beholdVisStruktur });
   const valde = beholdval.lokasjonar || stader.map((s) => s.lokasjon);
+  const sok = beholdsok.trim().toLowerCase();
   const rader = vindexBeholdningsliste(varekart, lagerdata.poster,
-    { lokasjonar: valde, medStruktur: beholdVisStruktur });
+    { lokasjonar: valde, medStruktur: beholdVisStruktur })
+    .filter((r) => beholdTreff(r, sok));
   // Når strukturvarene står som egne rader, er verdien deira allereie med, og då skal
   // linja «Strukturvarer (ikke listet)» bort, elles blir verdien telt to gonger.
-  const strukturar = beholdVisStruktur ? []
+  // Med søk er det artiklar vi viser, og verdien for strukturvarene er ikkje knytt til éin artikkel.
+  const strukturar = beholdVisStruktur || sok ? []
     : vindexStrukturSummer(varekart, lagerdata.poster, { lokasjonar: valde });
 
   // Éi gruppe per lokasjon, så kvar lokasjon får si eiga sum, og totalen står til slutt.
@@ -1239,7 +1247,8 @@ function teiknBeholdning(el) {
   const synlige = new Set(rader.map((r) => `${r.artnr}|${r.lokasjon}`));
   const ekstra = tellelinjerForOpplasting(varekart).filter((r) => {
     const k = `${r.artnr}|${r.lokasjon}`;
-    return beholdtal[k] !== undefined && !synlige.has(k) && valde.includes(r.lokasjon);
+    return beholdtal[k] !== undefined && !synlige.has(k) && valde.includes(r.lokasjon)
+      && beholdTreff(r, sok);
   });
 
   el.innerHTML = `
@@ -1256,6 +1265,9 @@ function teiknBeholdning(el) {
       <div class="no-print mt-2">
         <p class="hint">Velg lokasjonene som skal med. Utskrift og Excel-fil følger valget, og tallene
           over gjelder for de valgte.</p>
+        <input id="beholdSok" type="search" placeholder="Søk artikkelnummer eller benevning"
+          value="${vindexT(beholdsok)}" style="width:100%;max-width:28rem;margin:.4rem 0">
+        ${sok ? `<p class="hint">${tal(rader.length)} treff på «${vindexT(beholdsok.trim())}».</p>` : ""}
         <div class="knapperad">
           ${stader.map((s) => `<label class="hakelinje"><input type="checkbox" data-beholdlok="${vindexT(s.lokasjon)}"
             ${valde.includes(s.lokasjon) ? "checked" : ""}> ${s.lokasjon ? vindexT(s.lokasjon) : "uten lokasjon"}
@@ -1270,43 +1282,44 @@ function teiknBeholdning(el) {
           <span class="hint">— av: verdien står som én linje per lokasjon. På: hver strukturvare står i listen.</span></label>
       </div>
       ${!valde.length ? `<div class="notice mt-2">Velg minst én lokasjon for å se beholdningen.</div>`
-        : !grupper.length ? `<div class="notice mt-2">Ingen bevegelser registrert ennå.</div>` : `
+        : !grupper.length ? `<div class="notice mt-2">${sok ? "Ingen treff på søket." : "Ingen bevegelser registrert ennå."}</div>` : `
       <table class="tabell mt-2">
         <thead><tr><th>Artnr</th><th>Benevning</th><th>Lokasjon</th>
-          <th class="hgr">Saldo</th><th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th>
-          <th class="hgr">Talt</th><th class="hgr">Avvik</th></tr></thead>
+          <th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th>
+          <th class="hgr">Talt</th><th class="hgr">Avvik</th><th class="hgr">Saldo</th></tr></thead>
         <tbody>${grupper.map((g) => `
           ${g.rader.map((r) => `<tr>
             <td><a href="#" class="lenke" data-varekort="${vindexT(r.artnr)}"><code>${vindexT(r.artnr)}</code></a></td>
             <td>${vindexT(r.benevning)}${r.struktur ? ' <span class="hint">(strukturvare)</span>' : ""}</td>
             <td>${vindexT(r.lokasjon || "uten lokasjon")}</td>
-            <td class="hgr">${talSaldo(r.saldo)}</td>
             <td class="hgr">${kroner(r.kostverdi)}</td>
             <td class="hgr">${kroner(r.salgsverdi)}</td>
             ${talCelle(r)}
+            <td class="hgr">${talSaldo(r.saldo)}</td>
           </tr>`).join("")}
-          ${g.struktur ? `<tr><td colspan="4">Strukturvarer (ikke listet): ${tal(g.struktur.antall)} artikler med beholdning. Verdien står her, og delane står i listen over.</td>
+          ${g.struktur ? `<tr><td colspan="3">Strukturvarer (ikke listet): ${tal(g.struktur.antall)} artikler med beholdning. Verdien står her, og delane står i listen over.</td>
             <td class="hgr">${kroner(g.struktur.kostverdi)}</td>
-            <td class="hgr">${kroner(g.struktur.salgsverdi)}</td><td></td><td></td></tr>` : ""}
-          <tr><td colspan="4"><strong>Sum ${vindexT(g.lokasjon || "uten lokasjon")}</strong></td>
+            <td class="hgr">${kroner(g.struktur.salgsverdi)}</td><td></td><td></td><td></td></tr>` : ""}
+          <tr><td colspan="3"><strong>Sum ${vindexT(g.lokasjon || "uten lokasjon")}</strong></td>
             <td class="hgr"><strong>${kroner(g.kostverdi)}</strong></td>
-            <td class="hgr"><strong>${kroner(g.salgsverdi)}</strong></td><td></td><td></td></tr>`).join("")}
-          <tr><td colspan="4"><strong>Sum alle valgte lokasjoner</strong></td>
+            <td class="hgr"><strong>${kroner(g.salgsverdi)}</strong></td><td></td><td></td><td></td></tr>`).join("")}
+          <tr><td colspan="3"><strong>Sum alle valgte lokasjoner</strong></td>
             <td class="hgr"><strong>${kroner(totalt.kostverdi)}</strong></td>
-            <td class="hgr"><strong>${kroner(totalt.salgsverdi)}</strong></td><td></td><td></td></tr>
+            <td class="hgr"><strong>${kroner(totalt.salgsverdi)}</strong></td><td></td><td></td><td></td></tr>
         </tbody>
       </table>`}
       ${ekstra.length ? `<h3 class="mt-2">Fra telleliste, ikke i beholdningen</h3>
         <table class="tabell mt-1">
           <thead><tr><th>Artnr</th><th>Benevning</th><th>Lokasjon</th>
-            <th class="hgr">Saldo</th><th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th>
-            <th class="hgr">Talt</th><th class="hgr">Avvik</th></tr></thead>
+            <th class="hgr">Kostverdi</th><th class="hgr">Salgsverdi</th>
+            <th class="hgr">Talt</th><th class="hgr">Avvik</th><th class="hgr">Saldo</th></tr></thead>
           <tbody>${ekstra.map((r) => `<tr>
             <td><code>${vindexT(r.artnr)}</code></td>
             <td>${vindexT(r.benevning)}</td>
             <td>${vindexT(r.lokasjon || "uten lokasjon")}</td>
-            <td class="hgr">${talSaldo(r.saldo)}</td><td></td><td></td>
+            <td></td><td></td>
             ${talCelle(r)}
+            <td class="hgr">${talSaldo(r.saldo)}</td>
           </tr>`).join("")}</tbody>
         </table>` : ""}
       <div class="knapperad mt-2">
@@ -1349,6 +1362,16 @@ function teiknBeholdning(el) {
   $("#beholdStruktur").addEventListener("change", (e) => {
     beholdVisStruktur = e.target.checked;
     teikn();
+  });
+  // Søkefeltet blir teikna på nytt for kvar tast. Då må fokus og markøren komme attende.
+  const sokefelt = $("#beholdSok");
+  sokefelt.addEventListener("input", () => {
+    beholdsok = sokefelt.value;
+    const p = sokefelt.selectionStart;
+    teikn();
+    const nytt = $("#beholdSok");
+    nytt.focus();
+    nytt.setSelectionRange(p, p);
   });
   $("#beholdAlle").addEventListener("click", () => { beholdval.lokasjonar = null; teikn(); });
   $("#beholdIngen").addEventListener("click", () => { beholdval.lokasjonar = []; teikn(); });
