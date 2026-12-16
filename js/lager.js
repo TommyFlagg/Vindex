@@ -370,6 +370,15 @@ function vindexLesTelleliste(tekst, varer, poster) {
   return { summer, antallLinjer, ukjende: [...ukjende], feil };
 }
 
+/**
+ * Kva lokasjon beholdninga til ein artikkel står på, når han står på éin stad. «» tyder
+ * «uten lokasjon». Null om det ikkje finst beholdning, eller om han står på fleire stader.
+ */
+function vindexEinLokasjon(per) {
+  const ikkjeNull = Object.keys(per || {}).filter((k) => per[k]);
+  return ikkjeNull.length === 1 ? ikkjeNull[0] : null;
+}
+
 /** Lokasjonane som finst, med kor mange artiklar som står på kvar. */
 function vindexLokasjonsliste(varer, poster, { beholdning = false, medStruktur = false } = {}) {
   const tel = {};

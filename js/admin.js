@@ -14,7 +14,7 @@ import {
   datoTekst, lagreLead, melding, opneModal, lukkModal, visDatavarsel, demoAnmeldingar,
 } from "./verktoy-felles.js?v=229d9ebf";
 import { lastPrisdata, VINDEX_PRISDATA_DOKUMENT } from "./datalast.js?v=8d397edf";
-import { lastLager, teiknLagerside } from "./lagerside.js?v=ea968f00";
+import { lastLager, teiknLagerside } from "./lagerside.js?v=fcdb2cd5";
 import { lastKundar, teiknKundar } from "./kunderegister.js?v=bc7e5a04";
 import { lastVarsel, teiknVarselboks } from "./varselboks.js?v=21a75876";
 
