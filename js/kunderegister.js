@@ -8,8 +8,8 @@
 // søkbart register ville late dei bla gjennom heile kundemassen.
 // ============================================================================
 
-import { $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel } from "./verktoy-felles.js?v=229d9ebf";
-import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=0b80b184";
+import { $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel } from "./verktoy-felles.js?v=412bbd48";
+import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=46733ba1";
 
 export const kundedata = { kundar: [], henta: false, feil: "" };
 let kundesok = "";

@@ -260,3 +260,166 @@ function vindexSprosseprovisjon(sprossetilbod, seljar) {
     sum: Math.round((r.netto * sats.prosent) / 100),
   };
 }
+
+// ----------------------------------------------------------------------------
+// REDIGERING AV SATSANE FRÅ SKJEMAET
+// ----------------------------------------------------------------------------
+// Daglig leiar skriv satsane inn i eit skjema i staden for å laste opp ei JSON-
+// fil. Skjemaet tek imot norsk desimalkomma («25,96»). Tomt felt er null, altså
+// «mangler sats», og ikkje 0 kr. Meldingane til brukaren er på bokmål, som resten
+// av admin.
+
+/**
+ * Les teksten frå eitt talfelt. Gir {verdi} (tal, eller null for tomt), elles {feil}.
+ * Høgst to desimalar, sidan arket har det og satsane skal kunne lesast att.
+ */
+function vindexLesSats(tekst) {
+  const t = String(tekst === null || tekst === undefined ? "" : tekst).trim().replace(",", ".");
+  if (t === "") return { verdi: null };
+  if (!/^\d+(\.\d+)?$/.test(t)) return { feil: "Skriv et tall, for eksempel 25,96." };
+  const [, desimalar = ""] = t.split(".");
+  if (desimalar.length > 2) return { feil: "Bruk høyst to desimaler." };
+  const n = parseFloat(t);
+  if (n > 100) return { feil: "Prosenten kan ikke være over 100." };
+  return { verdi: n };
+}
+
+/**
+ * Kontrollerer satsane før dei blir lagra.
+ *
+ * «feil» stoppar lagringa: feil talet på felt, verdiar som ikkje er prosent,
+ * trinn som ikkje stig. «advarsel» blir vist, men stoppar ikkje:
+ *   - satsen skal falle når rabatten aukar, og ein høgare verdi enn den før er mistenkjeleg
+ *   - tom rute før siste utfylte rute (òg på 0 %, ikkje berre midt i rekkja)
+ *   - selvstendig under tilsett, og selvstendig som ikkje er tilsett × selvstendigFaktor
+ *     (± 0,5 prosentpoeng, slik arket er prenta i dag)
+ */
+function vindexKontrollSatsar(tabell) {
+  const ut = [];
+  const trinn = (tabell && tabell.trinn) || [];
+  const faktor = tabell ? parseFloat(String(tabell.selvstendigFaktor).replace(",", ".")) : NaN;
+  const nk = (v) => String(v).replace(".", ",");
+  const tr = (type, gruppe, tekst) => ({ type, gruppe, tekst });
+  const gyldig = (v) => typeof v === "number" && isFinite(v) && v >= 0 && v <= 100;
+  const tom = (v) => v === null || v === undefined;
+
+  trinn.forEach((x, i) => {
+    if (typeof x !== "number" || (i > 0 && !(x > trinn[i - 1])))
+      ut.push(tr("feil", null, "Rabatttrinnene må være tall som øker, for eksempel 0, 5, 10 …"));
+  });
+
+  const grupper = (tabell && tabell.grupper) || {};
+  Object.keys(grupper).forEach((id) => {
+    const g = grupper[id] || {};
+    const navn = g.navn || id;
+    const rader = { ansatt: g.ansatt || [], selvstendig: g.selvstendig || [] };
+
+    ["ansatt", "selvstendig"].forEach((type) => {
+      const rad = rader[type];
+      const etikett = `${navn}, ${type}`;
+      if (rad.length !== trinn.length) {
+        ut.push(tr("feil", id, `${etikett}: ${rad.length} felt, men ${trinn.length} trinn.`));
+        return;
+      }
+      let ugyldig = false;
+      rad.forEach((v, i) => {
+        if (!tom(v) && !gyldig(v)) {
+          ut.push(tr("feil", id, `${etikett}: ${nk(v)} på ${nk(trinn[i])} % er ikke en prosent.`));
+          ugyldig = true;
+        }
+      });
+      if (ugyldig) return;
+
+      // Siste utfylte rute. Tomme ruter etter den er vanlege (satsen går ikkje lenger).
+      let siste = -1;
+      rad.forEach((v, i) => { if (!tom(v)) siste = i; });
+      let forrige = null;
+      let varsletTom = false;
+      rad.forEach((v, i) => {
+        if (tom(v)) {
+          if (i < siste && !varsletTom) {
+            varsletTom = true;
+            ut.push(tr("advarsel", id, `${etikett}: tom rute på ${nk(trinn[i])} % før siste utfylte rute.`));
+          }
+          return;
+        }
+        if (forrige !== null && v > forrige.verdi)
+          ut.push(tr("advarsel", id, `${etikett}: ${nk(v)} på ${nk(trinn[i])} % er høyere enn ${nk(forrige.verdi)} på forrige utfylte trinn. Satsen skal falle med rabatten.`));
+        forrige = { verdi: v };
+      });
+    });
+
+    const a = rader.ansatt, s = rader.selvstendig;
+    if (a.length === trinn.length && s.length === trinn.length)
+      trinn.forEach((t, i) => {
+        if (gyldig(s[i]) && tom(a[i]))
+          ut.push(tr("advarsel", id, `${navn}: selvstendig (${nk(s[i])}) på ${nk(t)} % står uten ansatt.`));
+        if (!gyldig(a[i]) || !gyldig(s[i])) return;
+        if (s[i] < a[i])
+          ut.push(tr("advarsel", id, `${navn}: selvstendig (${nk(s[i])}) er under ansatt (${nk(a[i])}) på ${nk(t)} %.`));
+        if (isFinite(faktor)) {
+          const venta = Math.round(a[i] * faktor * 100) / 100;
+          if (Math.abs(s[i] - venta) > 0.5)
+            ut.push(tr("advarsel", id, `${navn}: selvstendig (${nk(s[i])}) på ${nk(t)} % avviker fra ansatt (${nk(a[i])}) × ${nk(faktor)} = ${nk(venta)}.`));
+        }
+      });
+  });
+  return ut;
+}
+
+/** Same JSON, med sorterte nøklar og null for undefined. Brukt til å samanlikne tabellar. */
+function vindexKanonisk(x) {
+  if (Array.isArray(x)) return x.map(vindexKanonisk);
+  if (x && typeof x === "object") {
+    const ut = {};
+    Object.keys(x).sort().forEach((k) => { ut[k] = vindexKanonisk(x[k]); });
+    return ut;
+  }
+  return x === undefined ? null : x;
+}
+
+/** Er to tabellar like, uavhengig av rekkjefølgja på nøklane? */
+function vindexLikTabell(a, b) {
+  return JSON.stringify(vindexKanonisk(a)) === JSON.stringify(vindexKanonisk(b));
+}
+
+/**
+ * Det som blir skrive til prisdata/provisjon: berre dei radene som er endra, med
+ * punktnotasjon. updateDoc feilar om dokumentet er borte, så det blir ikkje laga
+ * eit ufullstendig dokument. Trinn, utanProvisjon og urørte rader blir ikkje røyrte.
+ *
+ * `endringar` er {gruppeId: {ansatt?: [...], selvstendig?: [...]}}, berre med dei
+ * radtypane som faktisk er endra.
+ */
+function vindexSatsOppdatering(endringar, av, tid) {
+  const ut = {};
+  Object.keys(endringar || {}).forEach((id) => {
+    // Id-en blir del av ein punktnotasjon-sti. Punktum, hakeparentes og stjerne gir feil felt.
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error(`Ugyldig varegruppe-id: ${id}`);
+    ["ansatt", "selvstendig"].forEach((type) => {
+      if (endringar[id][type]) ut[`tabell.grupper.${id}.${type}`] = endringar[id][type].slice();
+    });
+  });
+  ut["tabell.endraTid"] = tid;
+  ut["tabell.endraAvNavn"] = av;
+  return ut;
+}
+
+/**
+ * Same endring som vindexSatsOppdatering, på ein kopi av tabellen. Brukt etter
+ * lagring, og i demoen. Originalen blir ikkje endra.
+ */
+function vindexSatsTabellMed(tabell, endringar, av, tid) {
+  const ny = JSON.parse(JSON.stringify(tabell));
+  ny.grupper = ny.grupper || {};
+  Object.keys(endringar || {}).forEach((id) => {
+    const g = Object.assign({}, ny.grupper[id] || {});
+    ["ansatt", "selvstendig"].forEach((type) => {
+      if (endringar[id][type]) g[type] = endringar[id][type].slice();
+    });
+    ny.grupper[id] = g;
+  });
+  ny.endraTid = tid;
+  ny.endraAvNavn = av;
+  return ny;
+}

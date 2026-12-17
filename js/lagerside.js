@@ -13,8 +13,8 @@
 
 import {
   $, $$, app, fb, melding, opneModal, lukkModal, skrivUtDel,
-} from "./verktoy-felles.js?v=229d9ebf";
-import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=0b80b184";
+} from "./verktoy-felles.js?v=412bbd48";
+import { eksportValg, kopleEksport, tabellRader } from "./eksport.js?v=46733ba1";
 
 // Alt som er henta, samla ein stad. Fyllast i lastLager og lesast av resten.
 const VINDEX_KOSTFAKTORDOK = "_kostfaktor";
@@ -293,7 +293,8 @@ function tal(n, des = 0) {
 function kroner(n) { return tal(n, 2) + " kr"; }
 
 /** Kostprisen slik den blir rekna: innkjøpspris, kurs, kostfaktor. */
-function kostprisFor(artnr) {
+/** Kostpris for ein enkeltartikkel, frå innkjøpa. Strukturvarer får vi ikkje herfrå. */
+function enkeltKostpris(artnr) {
   const i = lagerdata.innkjop[artnr];
   if (!i) return 0;
   const vare = lagerdata.varer.find((v) => String(v.artnr) === String(artnr)) || {};
@@ -302,6 +303,18 @@ function kostprisFor(artnr) {
   );
   const arskurs = (lagerdata.arskurs[i.valuta || "NOK"] || {}).kurs;
   return vindexKostpris(i, faktor, arskurs).kostpris;
+}
+
+/**
+ * Kostpris som beholdninga og tellelista bruker. For ei sett saman vare blir delane summerte,
+ * og underartiklar som er tekne ut av kostverdien for eit halvfabrikat, blir ikkje med.
+ */
+function kostprisFor(artnr) {
+  const vare = lagerdata.varer.find((v) => String(v.artnr) === String(artnr)) || {};
+  if (!(vare.bestarAv || []).length) return enkeltKostpris(artnr);
+  const varer = {};
+  lagerdata.varer.forEach((x) => (varer[String(x.artnr)] = x));
+  return vindexStrukturKostpris(String(artnr), varer, (a) => enkeltKostpris(a)).kostpris;
 }
 
 // -- Varer -------------------------------------------------------------------
@@ -846,6 +859,49 @@ function opneTelleliste() {
  * tellinga skal ein ikkje sjå fasiten; når tala skal førast, er det nettopp
  * AVVIKET ein er ute etter, og det skal synast før nokon trykkjer lagre.
  */
+/**
+ * Kostpris for halvfabrikat-delen: heile strukturen, men utan dei underartiklane
+ * som er tekne ut av kostverdien. Helfabrikat-delen bruker kostprisFor (heile strukturen).
+ */
+function kostprisHalv(artnr) {
+  const varer = {};
+  lagerdata.varer.forEach((x) => (varer[String(x.artnr)] = x));
+  return vindexStrukturKostpris(String(artnr), varer, (a) => enkeltKostpris(a), [], true).kostpris;
+}
+
+/**
+ * Halvfabrikat blir telt i to tal, helf. og halv., men lagerpostane får éin total.
+ * Summen blir talet på linja. Manglar éin del, er linja ikkje talt.
+ */
+function settTelleSum(r) {
+  const n = `${r.artnr}|${r.lokasjon}`;
+  const h = telletal[`${n}|helf`];
+  const v = telletal[`${n}|halv`];
+  const tomt = (x) => x === undefined || x === null || x === "";
+  if (tomt(h) || tomt(v)) { delete telletal[n]; return; }
+  telletal[n] = String(Math.round((parseFloat(h) + parseFloat(v)) * 10000) / 10000);
+}
+
+/** To talfelt for ei halvfabrikat-linje, med kostverdi pr. stk for kvar del. */
+function telleFeltHalv(r, i) {
+  const n = `${r.artnr}|${r.lokasjon}`;
+  const h = telletal[`${n}|helf`];
+  const v = telletal[`${n}|halv`];
+  const tomt = (x) => x === undefined || x === null || x === "";
+  const kF = kostprisFor(r.artnr);
+  const kH = kostprisHalv(r.artnr);
+  const felt = (del, verdi) => `<label class="hint">${del}
+    <input class="minsteinn" type="number" step="0.01" inputmode="decimal"
+      data-telt="${vindexT(`${n}|${del === "helf." ? "helf" : "halv"}`)}" data-rad="${i}"
+      value="${tomt(verdi) ? "" : vindexT(String(verdi))}"></label>`;
+  const delvis = tomt(h) !== tomt(v);
+  return `<div class="telle-halv">
+    ${felt("helf.", h)} ${felt("halv.", v)}
+    <div class="hint">${kroner(kF)} / ${kroner(kH)} pr. stk</div>
+    ${delvis ? '<div class="hint"><strong>Mangler ein del</strong></div>' : ""}
+  </div>`;
+}
+
 function opneTelleinnforing(rader) {
   const teikn = () => {
     const rorsler = vindexTellerorsler(rader, telletal);
@@ -862,19 +918,21 @@ function opneTelleinnforing(rader) {
         <table class="tabell">
           <thead><tr><th>Artnr</th><th>Benevning</th><th>Lokasjon</th>
             <th class="hgr">Forventet</th><th class="hgr">Talt</th><th class="hgr">Avvik</th></tr></thead>
-          <tbody>${rader.map((r) => {
+          <tbody>${rader.map((r, i) => {
             const n = `${r.artnr}|${r.lokasjon}`;
             const skrive = telletal[n];
             const har = skrive !== undefined && skrive !== "";
             const avvik = har ? parseFloat(skrive) - r.forventa : null;
+            const talfelt = r.halvfabrikat ? telleFeltHalv(r, i)
+              : `<input class="minsteinn" type="number" step="0.01"
+                inputmode="decimal" data-telt="${vindexT(n)}" data-rad="${i}"
+                value="${har ? vindexT(String(skrive)) : ""}">`;
             return `<tr${avvik ? ' class="lagerlaagt"' : ""}>
               <td><code>${vindexT(r.artnr)}</code></td>
-              <td>${vindexT(r.benevning)}</td>
+              <td>${vindexT(r.benevning)}${r.halvfabrikat ? ' <span class="hint">(halvfabrikat)</span>' : ""}</td>
               <td>${r.lokasjon ? vindexT(r.lokasjon) : '<span class="hint">—</span>'}</td>
               <td class="hgr">${tal(r.forventa)}</td>
-              <td class="hgr"><input class="minsteinn" type="number" step="0.01"
-                inputmode="decimal" data-telt="${vindexT(n)}"
-                value="${har ? vindexT(String(skrive)) : ""}"></td>
+              <td class="hgr">${talfelt}</td>
               <td class="hgr">${avvik === null ? '<span class="hint">—</span>'
                 : avvik === 0 ? '<span class="hint">0</span>'
                 : `<strong>${avvik > 0 ? "+" : ""}${tal(avvik)}</strong>`}</td>
@@ -895,6 +953,8 @@ function opneTelleinnforing(rader) {
     $$("[data-telt]").forEach((felt) => {
       felt.addEventListener("change", () => {
         telletal[felt.dataset.telt] = felt.value;
+        const rad = rader[Number(felt.dataset.rad)];
+        if (rad && rad.halvfabrikat) settTelleSum(rad);
         const plass = $$("[data-telt]").indexOf(felt);
         teikn();
         // Teikninga tek fokus. Gi det tilbake til neste rute, så ein kan gå
@@ -949,31 +1009,46 @@ function telleRader(rader, blind) {
   const hode = blind
     ? ["Lokasjon", "Artnr", "Benevning", "Enhet", "Talt antall", "Merknad"]
     : ["Lokasjon", "Artnr", "Benevning", "Enhet", "Forventet", "Talt antall", "Merknad"];
-  const linjer = rader.map((r) => blind
-    ? [r.lokasjon || "Uten lokasjon", String(r.artnr), r.benevning, r.enhet, "", ""]
-    : [r.lokasjon || "Uten lokasjon", String(r.artnr), r.benevning, r.enhet, r.forventa, "", ""]);
+  const linjer = [];
+  rader.forEach((r) => {
+    const lok = r.lokasjon || "Uten lokasjon";
+    // Halvfabrikat: éin linje for helf. og éin for halv., forventa gjeld begge samla.
+    const delar = r.halvfabrikat ? ["helfabrikat", "halvfabrikat"] : [""];
+    delar.forEach((del, k) => {
+      const ben = del ? `${r.benevning} (${del})` : r.benevning;
+      const forv = blind ? null : (k === 0 ? r.forventa : "");
+      const merk = r.halvfabrikat && k === 0 ? "Forventet gjeld helf. og halv. samla" : "";
+      linjer.push(blind
+        ? [lok, String(r.artnr), ben, r.enhet, "", merk]
+        : [lok, String(r.artnr), ben, r.enhet, forv, "", merk]);
+    });
+  });
   return [hode, ...linjer];
 }
 
 /** Sjølve arket. Ei linje per artikkel per lokasjon, med plass til å skrive. */
 function tellearkHtml(rader, blind) {
   let foregaaende = null;
-  const linjer = rader.map((r) => {
-    const nyLokasjon = r.lokasjon !== foregaaende;
-    foregaaende = r.lokasjon;
-    return `${nyLokasjon
-      ? `<tr class="tellelokasjon"><td colspan="${blind ? 6 : 7}"><strong>${
-          r.lokasjon ? vindexT(r.lokasjon) : "Uten lokasjon"}</strong></td></tr>`
-      : ""}
-      <tr>
+  const linje = (r, del, forventaCelle) => `<tr>
         <td><code>${vindexT(r.artnr)}</code></td>
-        <td>${vindexT(r.benevning)}</td>
+        <td>${vindexT(r.benevning)}${del ? ` <em>(${del})</em>` : ""}</td>
         <td>${vindexT(r.enhet)}</td>
-        ${blind ? "" : `<td class="hgr">${tal(r.forventa)}</td>`}
+        ${blind ? "" : `<td class="hgr">${forventaCelle}</td>`}
         <td>${r.lokasjon ? vindexT(r.lokasjon) : "Uten lokasjon"}</td>
         <td class="tellefelt"></td>
         <td class="tellefelt"></td>
       </tr>`;
+  const linjer = rader.map((r) => {
+    const nyLokasjon = r.lokasjon !== foregaaende;
+    foregaaende = r.lokasjon;
+    const ny = nyLokasjon
+      ? `<tr class="tellelokasjon"><td colspan="${blind ? 6 : 7}"><strong>${
+          r.lokasjon ? vindexT(r.lokasjon) : "Uten lokasjon"}</strong></td></tr>`
+      : "";
+    // Halvfabrikat: éin linje for helfabrikat og éin for halvfabrikat. Forventet står på den første.
+    if (!r.halvfabrikat) return `${ny}${linje(r, "", tal(r.forventa))}`;
+    return `${ny}${linje(r, "helfabrikat", `${tal(r.forventa)} <span class="hint">(helf. + halv.)</span>`)}`
+      + `${linje(r, "halvfabrikat", '<span class="hint">↑ samla</span>')}`;
   }).join("");
   return `<table class="tabell telleark">
     <thead><tr><th>Artnr</th><th>Benevning</th><th>Enhet</th>
@@ -1782,6 +1857,18 @@ function opneVare(artnr) {
       ${felt("vf_benevning", "Benevning", v.benevning || "")}
       <div class="field"><label for="vf_lokasjon">Lokasjon</label>
         <select id="vf_lokasjon">${valgliste(listerForVisning().lokasjoner, v.lokasjon || "", "— ingen lokasjon —")}</select></div>
+      <div class="field brei"><label class="hakelinje"><input type="checkbox" id="vf_halvfabrikat"
+        ${v.halvfabrikat ? "checked" : ""}> Halvfabrikat</label>
+        <p class="hint">Telles som ein heil artikkel. Hakar du av underartiklar her, blir kostprisen deira ikkje rekna med i kostverdien. Antalet står heilt.</p>
+        ${(v.bestarAv || []).length ? `<details class="mt-1"${v.halvfabrikat ? " open" : ""}><summary>Underartiklar (${(v.bestarAv || []).length})</summary>
+          <table class="tabell mt-1"><thead><tr><th>Artnr</th><th>Benevning</th><th class="hgr">Antall</th><th>Ikkje med i kostverdi</th></tr></thead>
+          <tbody>${(v.bestarAv || []).map((d) => `<tr><td><code>${vindexT(String(d.artnr))}</code></td>
+            <td>${vindexT((lagerdata.varer.find((x) => String(x.artnr) === String(d.artnr)) || {}).benevning || "")}</td>
+            <td class="hgr">${vindexT(String(d.antall))}</td>
+            <td><input type="checkbox" class="vf_utelat" value="${vindexT(String(d.artnr))}"
+              ${(v.utelatKostverdi || []).map(String).includes(String(d.artnr)) ? "checked" : ""}></td></tr>`).join("")}</tbody>
+          </table></details>` : `<p class="hint">Ingen underartiklar. Halvfabrikat får først effekt når artikkelen har struktur.</p>`}
+      </div>
       ${felt("vf_leverandor", "Leverandør", v.leverandor || "")}
       ${felt("vf_nettovekt", "Nettovekt, kg per enhet", v.nettovekt || "", 'type="number" step="0.001" min="0"')}
       <div class="field"><label for="vf_kategori">Kategori</label>
@@ -1906,6 +1993,8 @@ async function lagreVare(ny, gammal) {
     salgsvare: $("#vf_salgsvare").checked,
     leverandor: $("#vf_leverandor").value.trim(),
     lokasjon: $("#vf_lokasjon").value,
+    halvfabrikat: $("#vf_halvfabrikat").checked,
+    utelatKostverdi: $$(".vf_utelat:checked").map((x) => x.value),
     kategori: $("#vf_kategori").value,
     hs6: hs6Inn,
     opprinnelse: oprInn,
