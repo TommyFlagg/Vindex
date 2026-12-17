@@ -436,6 +436,30 @@ function vindexStader(vare, per) {
 }
 
 /**
+ * Kva lokasjon lika varer i same artikkelgruppe står på. Brukt når ein artikkel skal
+ * plasserast. Berre varer med lokasjon på varekortet blir talde, og artikkelen sjølv
+ * blir ikkje rekna med. Det blir gitt eit forslag berre når ein lokasjon er meir enn
+ * halvparten av dei som har ein lokasjon. Elles er det berre opplysning.
+ * Gir {lokasjon, antal, totalt, forslag}, eller null når ingen i gruppa har lokasjon.
+ */
+function vindexTypiskLokasjon(varer, gruppe, utanArtnr = null) {
+  if (gruppe === undefined || gruppe === null || String(gruppe) === "") return null;
+  const tel = {};
+  let totalt = 0;
+  (varer || []).forEach((v) => {
+    if (!v || String(v.gruppe || "") !== String(gruppe)) return;
+    if (utanArtnr !== null && String(v.artnr) === String(utanArtnr)) return;
+    if (!v.lokasjon) return;
+    tel[v.lokasjon] = (tel[v.lokasjon] || 0) + 1;
+    totalt++;
+  });
+  const topp = Object.keys(tel).sort((a, b) => tel[b] - tel[a] || a.localeCompare(b, "nb"))[0];
+  if (!topp) return null;
+  const antal = tel[topp];
+  return { lokasjon: topp, antal, totalt, forslag: antal * 2 > totalt };
+}
+
+/**
  * Beholdninga per lokasjon, éi linje per artikkel og lokasjon. Det er denne
  * lista som blir skriven ut eller lasta ned.
  *

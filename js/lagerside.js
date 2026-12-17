@@ -1232,6 +1232,32 @@ async function rettVarekort(liste) {
   return liste.length;
 }
 
+/**
+ * Tomme varekort får lokasjonen der lageret ligg, når det ligg på éin stad.
+ * Berre tomme kort blir endra. Kort med ein annan lokasjon blir ståande, og dei
+ * står i «Varekort som ikkje stemmer med beholdninga».
+ */
+async function fyllTommeVarekort(artnrs) {
+  const berørte = new Set((artnrs || []).map(String));
+  if (!berørte.size) return 0;
+  const liste = kortAvvik(lagerdata.varer, lagerdata.poster, berørte).rettes.filter((r) => !r.fra);
+  return rettVarekort(liste);
+}
+
+/**
+ * Same som fyllTommeVarekort, men feilen blir returnert i staden for kasta. Lageret er
+ * alt ført når denne blir kalla, så ein feil på varekortet skal ikkje sjå ut som ein
+ * feil på føringa.
+ */
+async function fyllTommeVarekortSikkert(artnrs) {
+  try {
+    return { n: await fyllTommeVarekort(artnrs), feil: "" };
+  } catch (e) {
+    console.error(e);
+    return { n: 0, feil: e && e.message ? e.message : String(e) };
+  }
+}
+
 /** Åpnar limboksen for telleliste. Tala blir sette inn i beholdninga, ikkje førte. */
 function opneTellelisteOpplasting() {
   let funnet = null;
@@ -1850,13 +1876,19 @@ function opneVare(artnr) {
   const v = ny ? { enhet: "stk", lagervare: true } : (lagerdata.varer.find((x) => String(x.artnr) === String(artnr)) || {});
   const i = ny ? {} : (lagerdata.innkjop[artnr] || {});
   const saldo = ny ? 0 : vindexLagersaldo(lagerdata.poster, artnr);
+  // Varekortet er tomt for artiklar som ble ført før lokasjonen blei fylt inn automatisk.
+  // Då viser vi lokasjonen beholdninga har, men berre når han står på éin stad.
+  const beholdningLok = !ny && !v.lokasjon ? vindexEinLokasjon(vindexSaldoPerLokasjon(lagerdata.poster, artnr)) : null;
+  const hjemLok = v.lokasjon || beholdningLok || "";
 
   opneModal(ny ? "Ny artikkel" : `Artikkel ${artnr}`, `
     <div class="feltrutenett">
       ${felt("vf_artnr", "Artikkelnummer", v.artnr || "", ny ? "" : "disabled")}
       ${felt("vf_benevning", "Benevning", v.benevning || "")}
       <div class="field"><label for="vf_lokasjon">Lokasjon</label>
-        <select id="vf_lokasjon">${valgliste(listerForVisning().lokasjoner, v.lokasjon || "", "— ingen lokasjon —")}</select></div>
+        <select id="vf_lokasjon">${valgliste(listerForVisning().lokasjoner, hjemLok, "— ingen lokasjon —")}</select>
+        ${beholdningLok ? `<p class="hint">Beholdninga har varen på ${vindexT(beholdningLok)}. Lagre varekortet for å feste lokasjonen.</p>` : ""}
+        <p class="hint" id="vf_lokforslag"></p></div>
       <div class="field brei"><label class="hakelinje"><input type="checkbox" id="vf_halvfabrikat"
         ${v.halvfabrikat ? "checked" : ""}> Halvfabrikat</label>
         <p class="hint">Telles som ein heil artikkel. Hakar du av underartiklar her, blir kostprisen deira ikkje rekna med i kostverdien. Antalet står heilt.</p>
@@ -1964,6 +1996,15 @@ function opneVare(artnr) {
   );
   vis();
 
+  // Lokasjonen i same artikkelgruppe. Foreslår berre når feltet er tomt, og skriv aldri over det du har valt.
+  const oppdaterLokForslag = () => {
+    const s = vindexTypiskLokasjon(lagerdata.varer, $("#vf_gruppe").value, ny ? null : artnr);
+    $("#vf_lokforslag").textContent = s
+      ? `Lik artikkelgruppe står mest på ${s.lokasjon} (${s.antal} av ${s.totalt}).` : "";
+    if (s && s.forslag && !$("#vf_lokasjon").value) $("#vf_lokasjon").value = s.lokasjon;
+  };
+  $("#vf_gruppe").addEventListener("change", oppdaterLokForslag);
+  oppdaterLokForslag();
   $("#vf_avbryt").addEventListener("click", lukkModal);
   $("#vf_lagre").addEventListener("click", () => lagreVare(ny, v));
   if (!ny && vindexErStrukturvare(v)) kopleProduksjon(v);
@@ -2120,13 +2161,16 @@ function opneTelling() {
     };
     if (VINDEX_DEMOMODUS) {
       lagerdata.poster.push({ id: "t" + Date.now(), ...post });
+      await fyllTommeVarekortSikkert([nr]);
       lukkModal(); teiknLagerside(); melding("Ført (demomodus).");
       return;
     }
     try {
       await fb.addDoc(fb.lagerpostCol(), post);
-      await lastLager(); lukkModal(); teiknLagerside();
-      melding(`Ført ${diff > 0 ? "+" : ""}${tal(diff)} på ${nr}.`);
+      await lastLager();
+      const kort = await fyllTommeVarekortSikkert([nr]);
+      lukkModal(); teiknLagerside();
+      melding(`Ført ${diff > 0 ? "+" : ""}${tal(diff)} på ${nr}.` + (kort.feil ? ` Varekortet fikk ikkje lokasjon: ${kort.feil}` : ""), kort.feil ? "warn" : "good");
     } catch (e) {
       melding("Fikk ikke ført tellingen: " + (e && e.message ? e.message : e), "warn");
     }
@@ -2497,6 +2541,7 @@ function opneAnkomst(po) {
     );
     if (VINDEX_DEMOMODUS) {
       postar.forEach((p, i) => lagerdata.poster.push({ id: "a" + Date.now() + i, ...p }));
+      await fyllTommeVarekortSikkert(postar.map((p) => p.artnr));
       // `po` er ein kopi — dialogen jobbar på ein klone så avbryt faktisk
       // avbryt. Skriv vi berre til kopien, ser mottaket riktig ut i dialogen
       // og er borte så snart den blir lukka.
@@ -2509,8 +2554,10 @@ function opneAnkomst(po) {
     try {
       for (const p of postar) await fb.addDoc(fb.lagerpostCol(), p);
       await fb.setDoc(fb.bestillingDoc(po.nr), { linjer: oppdaterte }, { merge: true });
-      await lastLager(); lukkModal(); teiknLagerside();
-      melding(`Førte inn ${postar.length} ${postar.length === 1 ? "linje" : "linjer"} på PO-${po.nr}.`);
+      await lastLager();
+      const kort = await fyllTommeVarekortSikkert(postar.map((p) => p.artnr));
+      lukkModal(); teiknLagerside();
+      melding(`Førte inn ${postar.length} ${postar.length === 1 ? "linje" : "linjer"} på PO-${po.nr}.` + (kort.feil ? ` Varekortene fikk ikkje lokasjon: ${kort.feil}` : ""), kort.feil ? "warn" : "good");
     } catch (e) {
       melding("Fikk ikke ført ankomsten: " + (e && e.message ? e.message : e), "warn");
     }
@@ -2729,6 +2776,7 @@ async function kjorProduksjon(v) {
 
   if (VINDEX_DEMOMODUS) {
     r.rorsler.forEach((x, i) => lagerdata.poster.push({ id: "p" + Date.now() + i, ...x }));
+    await fyllTommeVarekortSikkert(r.rorsler.map((x) => x.artnr));
     lukkModal(); teiknLagerside();
     melding(`${tal(n)} ${v.artnr} er laga (demomodus).`);
     return;
@@ -2738,7 +2786,9 @@ async function kjorProduksjon(v) {
   r.rorsler.forEach((x) => batch.set(fb.doc(fb.lagerpostCol()), x));
   try {
     await batch.commit();
-    await lastLager(); lukkModal(); teiknLagerside();
+    await lastLager();
+    await fyllTommeVarekortSikkert(r.rorsler.map((x) => x.artnr));
+    lukkModal(); teiknLagerside();
     melding(`${tal(n)} ${v.artnr} er laga, og delene er tatt ut av lageret.`);
   } catch (e) {
     melding("Fikk ikke ført produksjonen: " + (e && e.message ? e.message : e), "warn");
