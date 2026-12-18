@@ -971,8 +971,20 @@ function opneTelleinnforing(rader) {
       lagre.disabled = true;
       const dato = new Date().toLocaleDateString("nb-NO");
       const ferdige = vindexTellerorsler(rader, telletal, { ref: `Varetelling ${dato}` });
+      // Halv-mengda som er telt opp, held seg til neste telling, og blir skrive på varekortet.
+      const halvTalt = {};
+      rader.forEach((r) => {
+        if (!r.halvfabrikat) return;
+        const h = telletal[`${r.artnr}|${r.lokasjon}|halv`];
+        if (h === undefined || h === "") return;
+        halvTalt[r.artnr] = (halvTalt[r.artnr] || 0) + (parseFloat(h) || 0);
+      });
       if (VINDEX_DEMOMODUS) {
         ferdige.forEach((r) => lagerdata.poster.push({ id: "t" + Math.random(), ...r }));
+        Object.entries(halvTalt).forEach(([nr, antall]) => {
+          const v = lagerdata.varer.find((x) => String(x.artnr) === nr);
+          if (v) v.halvTalt = { antall, tid: new Date().toISOString() };
+        });
         telletal = {};
         lukkModal(); teiknLagerside();
         melding(`${ferdige.length} rettelser ført (demomodus).`);
@@ -993,6 +1005,18 @@ function opneTelleinnforing(rader) {
           lagre.disabled = false;
           return;
         }
+      }
+      try {
+        const halvNr = Object.keys(halvTalt);
+        for (let i = 0; i < halvNr.length; i += 150) {
+          const batch = fb.writeBatch(fb.db);
+          halvNr.slice(i, i + 150).forEach((nr) => batch.set(fb.vareDoc(nr),
+            { halvTalt: { antall: halvTalt[nr], tid: new Date().toISOString() } }, { merge: true }));
+          await batch.commit();
+        }
+      } catch (e) {
+        console.error(e);
+        melding(`Telling ført, men halvfabrikat-tallet ble ikke lagret: ${e && e.message ? e.message : e}`, "warn");
       }
       telletal = {};
       await lastLager();
@@ -1890,8 +1914,8 @@ function opneVare(artnr) {
         ${beholdningLok ? `<p class="hint">Beholdninga har varen på ${vindexT(beholdningLok)}. Lagre varekortet for å feste lokasjonen.</p>` : ""}
         <p class="hint" id="vf_lokforslag"></p></div>
       <div class="field brei"><label class="hakelinje"><input type="checkbox" id="vf_halvfabrikat"
-        ${v.halvfabrikat ? "checked" : ""}> Halvfabrikat</label>
-        <p class="hint">Telles som ein heil artikkel. Hakar du av underartiklar her, blir kostprisen deira ikkje rekna med i kostverdien. Antalet står heilt.</p>
+        ${v.halvfabrikat ? "checked" : ""}> Halvfabrikater</label>
+        <p class="hint">Er det mulig at produktet har halvfabrikater på lager? Telles som ein heil artikkel. Underartiklar du hakar av, blir ikkje rekna med i kostverdien for halvfabrikata.</p>
         ${(v.bestarAv || []).length ? `<details class="mt-1"${v.halvfabrikat ? " open" : ""}><summary>Underartiklar (${(v.bestarAv || []).length})</summary>
           <table class="tabell mt-1"><thead><tr><th>Artnr</th><th>Benevning</th><th class="hgr">Antall</th><th>Ikkje med i kostverdi</th></tr></thead>
           <tbody>${(v.bestarAv || []).map((d) => `<tr><td><code>${vindexT(String(d.artnr))}</code></td>
