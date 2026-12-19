@@ -440,6 +440,38 @@ function vindexRegnFrakt(f = {}) {
 const vindexUtanGrenser = (tilbod, val) =>
   !!(val && val.utanGrenser) || !!(tilbod && tilbod.utanGrenser);
 
+/**
+ * Fordel ein kronerabatt over heile tilbodet på linjene.
+ *
+ * Kvar linje får ein del i høve til kor mykje ho toler (sum × maksimal
+ * rabattprosent), slik at stolpeføter framleis får null og ein seksjon etter
+ * mål framleis har 25 % som tak. Avrundinga blir gjeven til linjene som har
+ * rom igjen. Summen av linjene blir då alltid lik det kunden får.
+ */
+function fordelKronerabatt(linjer, kr) {
+  const kapasitet = linjer.map((l) => Math.round((l.sum * l.maksRabatt) / 100));
+  const totalKapasitet = kapasitet.reduce((n, k) => n + k, 0);
+  linjer.forEach((l) => { l.rabattKr = 0; });
+  if (totalKapasitet <= 0 || kr <= 0) return;
+
+  let igjen = kr;
+  linjer.forEach((l, i) => {
+    const del = Math.min(kapasitet[i], Math.floor((kr * kapasitet[i]) / totalKapasitet));
+    l.rabattKr = del;
+    igjen -= del;
+  });
+  for (let i = 0; i < linjer.length && igjen > 0; i++) {
+    const tak = Math.min(kapasitet[i] - linjer[i].rabattKr, igjen);
+    if (tak > 0) {
+      linjer[i].rabattKr += tak;
+      igjen -= tak;
+    }
+  }
+  linjer.forEach((l) => {
+    l.rabattProsent = l.sum > 0 ? Math.round((l.rabattKr * 10000) / l.sum) / 100 : 0;
+  });
+}
+
 function vindexRegnTilbod(tilbod = {}, val = {}) {
   const linjer = (tilbod.linjer || []).map((l) => {
     const antall = parseFloat(l.antall) || 0;
@@ -514,6 +546,10 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
   const harKronerabatt = onskaKr !== null && !isNaN(onskaKr) && onskaKr > 0;
   const onska = harKronerabatt ? Math.round(onskaKr) : frProsent;
   const rabattKr = Math.min(onska, maksRabattKr);
+  // Kronerabatten over heile tilbodet må òg stå på linjene. Elles er
+  // summen av linjene feil, og provisjonen (som går på netto per linje) blir
+  // rekna av for høgt.
+  if (harKronerabatt) fordelKronerabatt(linjer, rabattKr);
   const rabattAvkorta = onska > rabattKr;
   const avkortaLinjer = linjer.filter((l) => l.navn && l.rabattAvkorta).length;
   const rabattProsent = onskaProsent;
@@ -571,6 +607,8 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
     // Skal kunden sjå kva kvar linje kostar, eller berre totalen? Somme tilbod
     // er lettast å seie ja til når dei er eitt tal.
     visLinjeprisar: tilbod.visLinjeprisar !== false,
+    // Skal kunden sjå rabatten? Standard ja. Av: berre det endelege beløpet.
+    visRabatt: tilbod.visRabatt !== false,
     // Eit tilbod utan linjer, utan fastpris og utan montering er ikkje eit tilbod.
     gyldig: linjer.some((l) => l.navn && l.sum > 0) || harFastpris || montering.oppgitt,
   };
