@@ -443,33 +443,42 @@ const vindexUtanGrenser = (tilbod, val) =>
 /**
  * Fordel ein kronerabatt over heile tilbodet på linjene.
  *
- * Kvar linje får ein del i høve til kor mykje ho toler (sum × maksimal
- * rabattprosent), slik at stolpeføter framleis får null og ein seksjon etter
- * mål framleis har 25 % som tak. Avrundinga blir gjeven til linjene som har
- * rom igjen. Summen av linjene blir då alltid lik det kunden får.
+ * Linja vinn når ho er sett: ei linje med eigen rabatt beheld han. Kronene som
+ * er att, blir fordelt på dei andre linjene etter kva kvar linje toler (sum ×
+ * maksimal rabattprosent), slik at stolpeføter framleis får null. Avrundinga
+ * går til linjene som har rom igjen. Det som ikkje får plass innanfor grensene,
+ * blir ikkje gitt.
+ *
+ * Returnerer kor mange kroner som er gitt i alt.
  */
 function fordelKronerabatt(linjer, kr) {
-  const kapasitet = linjer.map((l) => Math.round((l.sum * l.maksRabatt) / 100));
-  const totalKapasitet = kapasitet.reduce((n, k) => n + k, 0);
-  linjer.forEach((l) => { l.rabattKr = 0; });
-  if (totalKapasitet <= 0 || kr <= 0) return;
+  const eigne = linjer.filter((l) => l.eigenRabatt);
+  const andre = linjer.filter((l) => !l.eigenRabatt);
+  const eigneKr = eigne.reduce((n, l) => n + (l.rabattKr || 0), 0);
+  andre.forEach((l) => { l.rabattKr = 0; });
 
-  let igjen = kr;
-  linjer.forEach((l, i) => {
-    const del = Math.min(kapasitet[i], Math.floor((kr * kapasitet[i]) / totalKapasitet));
-    l.rabattKr = del;
-    igjen -= del;
-  });
-  for (let i = 0; i < linjer.length && igjen > 0; i++) {
-    const tak = Math.min(kapasitet[i] - linjer[i].rabattKr, igjen);
-    if (tak > 0) {
-      linjer[i].rabattKr += tak;
-      igjen -= tak;
+  const igjen = Math.max(0, kr - eigneKr);
+  const kapasitet = andre.map((l) => Math.round((l.sum * l.maksRabatt) / 100));
+  const totalKapasitet = kapasitet.reduce((n, k) => n + k, 0);
+  if (totalKapasitet > 0 && igjen > 0) {
+    let rest = igjen;
+    andre.forEach((l, i) => {
+      const del = Math.min(kapasitet[i], Math.floor((igjen * kapasitet[i]) / totalKapasitet));
+      l.rabattKr = del;
+      rest -= del;
+    });
+    for (let i = 0; i < andre.length && rest > 0; i++) {
+      const tak = Math.min(kapasitet[i] - andre[i].rabattKr, rest);
+      if (tak > 0) {
+        andre[i].rabattKr += tak;
+        rest -= tak;
+      }
     }
   }
-  linjer.forEach((l) => {
+  andre.forEach((l) => {
     l.rabattProsent = l.sum > 0 ? Math.round((l.rabattKr * 10000) / l.sum) / 100 : 0;
   });
+  return eigneKr + andre.reduce((n, l) => n + l.rabattKr, 0);
 }
 
 function vindexRegnTilbod(tilbod = {}, val = {}) {
@@ -540,16 +549,24 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
   const frProsent = linjer.reduce((n, l) => n + l.rabattKr, 0);
 
   // Ein rabatt oppgitt i kroner er eit overstyring, men den same grensa gjeld.
-  const onskaKr = tilbod.rabattKr === "" || tilbod.rabattKr === null || tilbod.rabattKr === undefined
+  // Kronesummen seljaren har skrive inn. Tilbod som er lagra før dette feltet
+  // fanst, har berre rabattKr, og då er det summen som blei gitt.
+  const kronerVerdi = tilbod.rabattKrOverstyring !== undefined
+    ? tilbod.rabattKrOverstyring
+    : tilbod.rabattKr;
+  const onskaKr = kronerVerdi === "" || kronerVerdi === null || kronerVerdi === undefined
     ? null
-    : parseFloat(tilbod.rabattKr);
-  const harKronerabatt = onskaKr !== null && !isNaN(onskaKr) && onskaKr > 0;
-  const onska = harKronerabatt ? Math.round(onskaKr) : frProsent;
-  const rabattKr = Math.min(onska, maksRabattKr);
-  // Kronerabatten over heile tilbodet må òg stå på linjene. Elles er
-  // summen av linjene feil, og provisjonen (som går på netto per linje) blir
-  // rekna av for høgt.
-  if (harKronerabatt) fordelKronerabatt(linjer, rabattKr);
+    : parseFloat(kronerVerdi);
+  const harKronerabatt = onskaKr !== null && !isNaN(onskaKr) && Math.round(onskaKr) > 0;
+  // Ei kronesum som er lik det prosentane gir, er ingen overstyring. Det er
+  // tilbodet som er lagra sidan sist, og då skal fordelinga ikkje endrast.
+  const kronerOverstyring = harKronerabatt && Math.round(onskaKr) !== frProsent;
+  const onska = kronerOverstyring ? Math.round(onskaKr) : frProsent;
+  // Kronerabatten over heile tilbodet må stå på linjene, slik at summen av
+  // linjene er det kunden får. Provisjonen går på netto per linje.
+  const rabattKr = kronerOverstyring
+    ? fordelKronerabatt(linjer, Math.min(onska, maksRabattKr))
+    : Math.min(onska, maksRabattKr);
   const rabattAvkorta = onska > rabattKr;
   const avkortaLinjer = linjer.filter((l) => l.navn && l.rabattAvkorta).length;
   const rabattProsent = onskaProsent;

@@ -3085,7 +3085,7 @@ function opneTilbod(lead) {
   tilbodsutkast = {
     linjer: (t.linjer && t.linjer.length ? t.linjer : [vindexTomTilbodslinje()]).map((l) => ({ ...l })),
     rabattProsent: t.rabattProsent || "",
-    rabattKr: t.rabattKr || "",
+    rabattKr: t.rabattKrOverstyring !== undefined ? (t.rabattKrOverstyring ?? "") : (t.rabattKr || ""),
     fastpris: t.fastpris || "",
     gyldigTil: t.gyldigTil || "",
     notat: t.notat || "",
@@ -4715,6 +4715,9 @@ function teiknTilbodsdialog(lead) {
       linjer: u.linjer.filter((x) => x.navn || x.enhetspris),
       rabattProsent: parseFloat(u.rabattProsent) || 0,
       rabattKr: rekna.rabattKr,
+      // Det seljaren skreiv i kronefeltet er overstyringa. Summen over er det
+      // som blei gitt, og han blir ikkje lest tilbake som overstyring.
+      rabattKrOverstyring: Number.isFinite(parseFloat(u.rabattKr)) ? parseFloat(u.rabattKr) : null,
       fastpris: rekna.fastpris,
       gyldigTil: u.gyldigTil,
       notat: u.notat.trim(),
@@ -4895,6 +4898,11 @@ function samlaDelar(lead) {
 
   const t = lead.tilbud || {};
   const r = vindexRegnTilbod(t, tilbodskontekst());
+  // Prisane på linjene og rabatten er berre med når kunden skal sjå dei.
+  const visPrisar = r.visLinjeprisar && r.visRabatt;
+  // Med fast pris er rabatten det fastprisen tek av linjesummen, ikkje
+  // linjerabatten. Då står summen og rabatten og materiellet opp mot kvarandre.
+  const rabattKunde = r.harFastpris ? Math.max(0, r.fastprisRabatt) : r.rabattKr;
   if (r.gyldig)
     delar.push({
       id: "deleliste",
@@ -4903,13 +4911,12 @@ function samlaDelar(lead) {
         navn: l.navn, antall: l.antall, enhet: l.enhet, sum: l.sum,
       })),
       materiell: r.prosjekt,
-      // Rabatten og linjesummane er berre med når kunden skal sjå dei.
-      rabatt: r.visRabatt ? r.rabattKr : 0,
+      rabatt: visPrisar ? rabattKunde : 0,
       linjesum: r.linjesum,
       frakt: r.frakt.oppgitt && !r.frakt.hentesSjolv && !r.frakt.utanforTabellen ? r.frakt.sum : 0,
       fraktMerknad: r.frakt.hentesSjolv ? "Kunden henter selv" : r.frakt.utanforTabellen ? "Avtales" : "",
       montering: r.montering.oppgitt && !r.montering.etterAvtale ? r.montering.sum : 0,
-      visLinjeprisar: r.visLinjeprisar && r.visRabatt,
+      visLinjeprisar: visPrisar,
     });
 
   const sp = lead.sprossetilbod || {};
@@ -4921,7 +4928,7 @@ function samlaDelar(lead) {
       linjer: [
         { navn: "Sprosser etter måleskjema", antall: s.stk, enhet: "stk", sum: s.grunnsum },
       ].concat(
-        s.rabattKr
+        visPrisar && s.rabattKr
           ? [{ navn: `Rabatt ${s.rabatt} %`, antall: 1, enhet: "", sum: -s.rabattKr }]
           : []
       ),
@@ -4931,7 +4938,7 @@ function samlaDelar(lead) {
       materiell: s.netto,
       frakt: s.frakt || 0,
       uavklart: s.uavklart,
-      visLinjeprisar: true,
+      visLinjeprisar: visPrisar,
     });
   }
 
@@ -4984,7 +4991,7 @@ function samlaTilbodHtml(lead) {
           <div class="tilbodsum tilbodsum-liten">
             ${
               d.rabatt
-                ? `<div><span>Sum etter prisliste</span><span>${kr(d.linjesum)}</span></div>
+                ? `<div><span>Veiledende sum materiell</span><span>${kr(d.linjesum)}</span></div>
                    <div><span>Rabatt</span><span>− ${kr(d.rabatt)}</span></div>`
                 : ""
             }
