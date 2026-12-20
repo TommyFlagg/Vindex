@@ -4157,6 +4157,8 @@ function rabattvarselHtml(r) {
     bitar.push(`${r.avkortaLinjer} linje${r.avkortaLinjer > 1 ? "r" : ""} tåler mindre rabatt enn du ba om`);
   if (r.rabattAvkorta)
     bitar.push(`rabatten er avkortet til ${kr(r.rabattKr)} — maks er ${kr(r.maksRabattKr)} på denne listen`);
+  if (r.rabattMeirEnnKr)
+    bitar.push(`linjene med egen rabatt gir til sammen ${kr(r.rabattKr)}, mer enn kronesummen du skrev (${kr(r.rabattKrOnska)})`);
   if (r.fastprisOverGrensa)
     bitar.push(`fastprisen gir ${kr(r.fastprisRabatt)} i avslag, mer enn de ${kr(r.maksRabattKr)} prislisten åpner for`);
   if (!bitar.length) return "";

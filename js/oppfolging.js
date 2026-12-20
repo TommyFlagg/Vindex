@@ -568,6 +568,9 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
     ? fordelKronerabatt(linjer, Math.min(onska, maksRabattKr))
     : Math.min(onska, maksRabattKr);
   const rabattAvkorta = onska > rabattKr;
+  // Linjene med eigen rabatt kan gi meir enn kronesummen seljaren skreiv. Då
+  // må talet på skjermen forklarast, ellers ser det ut som ein feil.
+  const rabattMeirEnnKr = kronerOverstyring && rabattKr > onska;
   const avkortaLinjer = linjer.filter((l) => l.navn && l.rabattAvkorta).length;
   const rabattProsent = onskaProsent;
   const etterRabatt = Math.max(0, linjesum - rabattKr);
@@ -614,6 +617,8 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
     // noko blei avkorta undervegs.
     maksRabattKr,
     rabattAvkorta,
+    rabattMeirEnnKr,
+    rabattKrOnska: onska,
     avkortaLinjer,
     // Er grensene fråvekne, og kor mange linjer ligg over si eigen grense?
     utanGrenser: vindexUtanGrenser(tilbod, val),

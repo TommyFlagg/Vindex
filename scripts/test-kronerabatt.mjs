@@ -167,5 +167,20 @@ const rabattPaaLinjer = (r) => r.linjer.map((l) => l.rabattKr);
   p("0,4 kr: prosenten står", rabattPaaLinjer(r), [100, 100]);
 }
 
+// --- melding når eigen rabatt gir meir enn kronesummen ---------------------
+{
+  const r = ctx.rt({
+    linjer: [linje("A", 1000, "20"), linje("B", 1000, "")],
+    montering: {}, frakt: {}, rabattKrOverstyring: 100,
+  });
+  p("eigen rabatt over kronesummen: flagg", r.rabattMeirEnnKr, true);
+  p("eigen rabatt over kronesummen: skrivne kroner", r.rabattKrOnska, 100);
+  p("eigen rabatt over kronesummen: totalt 200", r.rabattKr, 200);
+}
+{
+  const r = ctx.rt(tilbod({ rabattKrOverstyring: 300 }));
+  p("ingen eigen rabatt: ingen melding", r.rabattMeirEnnKr, false);
+}
+
 console.log(`${ok} testar OK${feil ? ", " + feil + " FEIL" : ", ingen feil"}`);
 process.exit(feil ? 1 : 0);
