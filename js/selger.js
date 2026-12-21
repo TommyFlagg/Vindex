@@ -3033,13 +3033,13 @@ function provisjonsrute(lead, rekna) {
         .sort((a, b) => b.sum - a.sum)
         .map(
           (r) => `<div><span>${vindexT(r.navn)}${
-            r.trinn ? ` · ${r.trinn} % rabatt` : " · listepris"
+            r.trinn ? ` · ${String(r.trinn).replace(".", ",")} % rabatt` : " · listepris"
           } <span class="hint">${r.prosent} % av ${kr(r.netto)}</span></span><span>${kr(r.sum)}</span></div>`
         )
         .join("")}
       ${
         sp
-          ? `<div><span>Sprosser${sp.trinn ? ` · ${sp.trinn} % rabatt` : " · listepris"}
+          ? `<div><span>Sprosser${sp.trinn ? ` · ${String(sp.trinn).replace(".", ",")} % rabatt` : " · listepris"}
                <span class="hint">${
                  sp.manglarSats ? "mangler sats" : `${sp.prosent} % av ${kr(sp.netto)}`
                }</span></span><span>${sp.manglarSats ? "–" : kr(sp.sum)}</span></div>`
@@ -4026,10 +4026,10 @@ function monteringsfeltHtml(m, r) {
         <input id="tbMontMenn" type="number" min="1" step="1" value="${m.menn}" placeholder="1"></div>
       <div class="field brei"><label for="tbMontFast">Fast sum for montering (kr)</label>
         <input id="tbMontFast" type="number" min="0" step="100" value="${m.fastsum}">
-        <p class="hint">Fylles denne ut, overstyrer den timeberegningen. Montering har
-          ikke eget rabattfelt — enten regner du timer og antall montører, eller så
-          setter du en sum. Skal kunden ha det billigere, er det summen som endres.</p></div>
-      <input type="hidden" id="tbMontRabatt" value="0">
+        <p class="hint">Fylles denne ut, overstyrer den timeberegningen.</p></div>
+      <div class="field"><label for="tbMontRabatt">Rabatt på montering (%)</label>
+        <input id="tbMontRabatt" type="number" min="0" max="${sats.rabattProsent}" step="1" value="${m.rabattProsent || 0}">
+        <p class="hint">Maks ${sats.rabattProsent} %. Rabatten står på montering-raden og er ikke med i rabatten på materiellet.</p></div>
     </div>
     <div id="montSum">${monteringSumHtml(r)}</div>
     <p class="hint mb-0">${sats.inkluderer} ${sats.reisemerknad}</p>
@@ -4042,6 +4042,21 @@ function monteringsfeltHtml(m, r) {
  * Skilt ut for seg fordi den inneheld ingen skrivefelt: då kan den teiknast
  * på nytt for kvart tastetrykk utan at markøren i talfeltet blir flytta.
  */
+/**
+ * Raden «Materiell etter rabatt» under ordrelinjene. Den blir teikna på nytt
+ * medan seljaren skriv, så han ser kva delelista blir før montering og frakt.
+ * Ved avtalt pris er det den avtalte prisen. Påslag blir vist som pluss.
+ */
+function delsumRadHtml(r) {
+  if (!r.linjesum) return "";
+  return `<tr class="delsum">
+    <td colspan="5"><span class="bolknamn">Materiell etter rabatt</span>
+      ${r.harFastpris ? `<span class="hint">avtalt pris</span>` : ""}</td>
+    <td class="tal">${r.rabattKr >= 0 ? "− " + kr(r.rabattKr) : "+ " + kr(-r.rabattKr)}</td>
+    <td class="tal linjesum">${kr(r.prosjekt)}</td><td></td>
+  </tr>`;
+}
+
 function monteringSumHtml(r) {
   const sats = VINDEX_MONTERING;
   // Ingen timar, ingen fast sum, ingen avtale — då er det ingenting å vise.
@@ -4198,7 +4213,9 @@ function teiknTilbodsdialog(lead) {
                 vindexPrisbokGrupper().find((g) => g.navn === VINDEX_FOLGEGRUPPER[linje.varegruppe]) || { val: [] }
               ).val
                 .map((o) => `<option value="${o.id}"${o.id === linje.kode ? " selected" : ""}>${vindexT(o.navn)}</option>`)
-                .join("")}</select>${
+                .join("")}</select>
+               <input data-felt="tekst" class="hvafelt" value="${vindexT(linje.tekst || "")}"
+                 placeholder="Egen tekst (valgfritt, erstattar artikkelnamnet)">${
                 linje.merknad ? `<span class="hint">${vindexT(linje.merknad)}</span>` : ""
               }`
             : `<input data-felt="navn" class="hvafelt" value="${(linje.navn || "").replace(/"/g, "&quot;")}"
@@ -4304,6 +4321,7 @@ function teiknTilbodsdialog(lead) {
           <th class="tal">Pris per enhet</th><th>Rabatt</th><th class="tal">Sum</th><th></th>
         </tr></thead>
         <tbody id="tilbodsrader">${rader}</tbody>
+        <tbody id="tbDelsum">${delsumRadHtml(r)}</tbody>
         <tfoot>
           ${
             // Montering og frakt høyrer til tilbodet, men ikkje til rabatten.
@@ -4315,7 +4333,11 @@ function teiknTilbodsdialog(lead) {
               ? `<tr class="utanforrabatt">
                    <td colspan="5"><span class="bolknamn">Montering</span>
                      <span class="hint">${vindexT(r.montering.forklaring || "Arbeid, ikke materiell")}</span></td>
-                   <td><span class="hint">ingen rabatt</span></td>
+                   <td>${
+                     r.montering.rabattKr
+                       ? `<span class="hint">− ${kr(r.montering.rabattKr)} (${r.montering.rabattProsent} %)</span>`
+                       : `<span class="hint">ingen rabatt</span>`
+                   }</td>
                    <td class="tal linjesum">${kr(r.montering.sum)}</td><td></td>
                  </tr>`
               : ""
@@ -4515,6 +4537,8 @@ function teiknTilbodsdialog(lead) {
     if (montSum) montSum.innerHTML = monteringSumHtml(rekna.montering);
     const fraktSum = $("#fraktSum");
     if (fraktSum) fraktSum.innerHTML = fraktSumHtml(rekna.frakt);
+    const delsumboks = $("#tbDelsum");
+    if (delsumboks) delsumboks.innerHTML = delsumRadHtml(rekna);
     const listeboks = $("#tbListepris");
     if (listeboks) listeboks.innerHTML = listeprisHtml(rekna);
     const stdboks = $("#tbStandardvarsel");
@@ -4779,6 +4803,8 @@ function teiknTilbodsdialog(lead) {
 function materielRaderKunde(r) {
   const avtalt = (tekst) => `<div><span>${tekst}</span><span>${kr(r.prosjekt)}</span></div>`;
   if (!r.visRabatt) return avtalt(r.harFastpris ? "Fast pris for materiell" : "Materiell");
+  // Påslag: avtalt pris over veiledende sum. Kunden skal ikkje kunne rekne det ut.
+  if (r.harFastpris && r.paslag) return avtalt("Avtalt pris materiell");
   if (r.harFastpris) {
     return `<div><span>Veiledende sum materiell</span><span>${kr(r.linjesum)}</span></div>
       ${r.fastprisRabatt > 0 ? `<div><span>Rabatt</span><span>− ${kr(r.fastprisRabatt)}</span></div>` : ""}
@@ -4804,7 +4830,7 @@ function tilbodsHtml(lead) {
     <p class="hint">${[k.adresse, k.postnr, k.poststed].filter(Boolean).join(", ")}
       · ${new Date().toLocaleDateString("nb-NO")}${t.gyldigTil ? " · gyldig til " + t.gyldigTil : ""}</p>
     ${
-      r.visLinjeprisar && r.visRabatt
+      r.visLinjeprisar && r.visRabatt && !r.paslag
         ? `<table class="data">
              <thead><tr><th>Beskrivelse</th><th>Antall</th><th>Pris per enhet</th><th>Sum</th></tr></thead>
              <tbody>
@@ -4902,6 +4928,7 @@ function samlaDelar(lead) {
   const r = vindexRegnTilbod(t, tilbodskontekst());
   // Prisane på linjene og rabatten er berre med når kunden skal sjå dei.
   const visPrisar = r.visLinjeprisar && r.visRabatt;
+  const visLinjesummar = visPrisar && !r.paslag;
   // Med fast pris er rabatten det fastprisen tek av linjesummen, ikkje
   // linjerabatten. Då står summen og rabatten og materiellet opp mot kvarandre.
   const rabattKunde = r.harFastpris ? Math.max(0, r.fastprisRabatt) : r.rabattKr;
@@ -4918,7 +4945,7 @@ function samlaDelar(lead) {
       frakt: r.frakt.oppgitt && !r.frakt.hentesSjolv && !r.frakt.utanforTabellen ? r.frakt.sum : 0,
       fraktMerknad: r.frakt.hentesSjolv ? "Kunden henter selv" : r.frakt.utanforTabellen ? "Avtales" : "",
       montering: r.montering.oppgitt && !r.montering.etterAvtale ? r.montering.sum : 0,
-      visLinjeprisar: visPrisar,
+      visLinjeprisar: visLinjesummar,
     });
 
   const sp = lead.sprossetilbod || {};

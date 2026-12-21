@@ -138,5 +138,34 @@ p("ledlys er uendra etter lagring", G("vindexProvisjonssats")("ledlys", 0, false
 // Regresjon: utanProvisjon må ikkje tømast når lista blir gitt som kopi
 p("utanProvisjon er med etter oppdatering", [...G("VINDEX_UTAN_PROVISJON")], ["1234"]);
 
+// Rabattmatrisa er lineær mellom trinna. Fixturen er sett inn på nytt her,
+// slik at tala under er dei opphavlege (10 % = 20,29, 15 % = 19,13).
+G("vindexSettProvisjon")({ tabell: fixture(), utanProvisjon: ["1234"] });
+p("12 % gjerde ansatt: 19,83", G("vindexProvisjonssats")("gjerde", 12, false).prosent, 19.83);
+p("12 % gjerde: trinn er den faktiske rabatten", G("vindexProvisjonssats")("gjerde", 12, false).trinn, 12);
+p("12,5 % gjerde ansatt: midt mellom 20,29 og 19,13", G("vindexProvisjonssats")("gjerde", 12.5, false).prosent, 19.71);
+p("17 % gjerde ansatt: 18,61", G("vindexProvisjonssats")("gjerde", 17, false).prosent, 18.61);
+p("nøyaktig trinn 20 % gir 17,83", G("vindexProvisjonssats")("gjerde", 20, false).prosent, 17.83);
+p("27,5 % gjerde: mangler sats over 25 %-trinnet", G("vindexProvisjonssats")("gjerde", 27.5, false), null);
+
+// -- Klemming, hol og avrunding i rabattmatrisa -----------------------------
+G("vindexSettProvisjon")({ tabell: fixture(), utanProvisjon: ["1234"] });
+// Negativ rabatt ekstrapolerer ikkje: den blir klemt til nedste trinn
+p("gjerde -5 %: nedste trinn, 22,25", G("vindexProvisjonssats")("gjerde", -5, false).prosent, 22.25);
+p("gjerde -5 %: trinn er 0", G("vindexProvisjonssats")("gjerde", -5, false).trinn, 0);
+p("gjerde 0 %: 22,25", G("vindexProvisjonssats")("gjerde", 0, false).prosent, 22.25);
+// Over øvste trinn: null prosent og overTabellen
+p("gjerde 36 %: over tabellen", G("vindexProvisjonssats")("gjerde", 36, false).overTabellen, true);
+p("gjerde 2,5 %: 21,79 (halv opp)", G("vindexProvisjonssats")("gjerde", 2.5, false).prosent, 21.79);
+// Eit tomt trinn midt i rekkja gir «mangler sats» for intervalla som går inn i det
+const hol = fixture();
+hol.grupper.gjerde.ansatt[1] = null;
+G("vindexSettProvisjon")({ tabell: hol, utanProvisjon: ["1234"] });
+p("hol 3 %: mangler sats", G("vindexProvisjonssats")("gjerde", 3, false), null);
+p("hol 12 %: 19,83 (mellom 10 og 15)", G("vindexProvisjonssats")("gjerde", 12, false).prosent, 19.83);
+// Ledlys har berre 0-trinnet i arket: ein rabatt mellom 0 og 5 har ingen sats
+G("vindexSettProvisjon")({ tabell: fixture(), utanProvisjon: ["1234"] });
+p("ledlys 3 %: mangler sats (avgjerd for Magnus)", G("vindexProvisjonssats")("ledlys", 3, false), null);
+
 console.log(`\n${ok} testar OK${feil ? `, ${feil} FEIL` : ", ingen feil"}`);
 process.exit(feil ? 1 : 0);

@@ -182,5 +182,34 @@ const rabattPaaLinjer = (r) => r.linjer.map((l) => l.rabattKr);
   p("ingen eigen rabatt: ingen melding", r.rabattMeirEnnKr, false);
 }
 
+// --- avtalt pris: differansen er rabatten, eller påslaget ------------------
+{
+  // 2000 veiledende, avtalt 1500: 500 kr fordelt etter toleranse (350 og 250 gir 292 og 208)
+  const r = ctx.rt(tilbod({ fastpris: 1500 }));
+  p("avtalt 1500: totalt 500 kr", r.rabattKr, 500);
+  p("avtalt 1500: fordelt 292 og 208", rabattPaaLinjer(r), [292, 208]);
+  p("avtalt 1500: prosjekt 1500", r.prosjekt, 1500);
+  p("avtalt 1500: ikkje avkorta", r.fastprisOverGrensa, false);
+  p("avtalt 1500: ingen påslag", r.paslag, 0);
+}
+{
+  // 2000 veiledende, avtalt 2400: påslag 400, fordelt etter summen, satsen er 0 %
+  const r = ctx.rt(tilbod({ fastpris: 2400 }));
+  p("påslag: -200 og -200 kr", rabattPaaLinjer(r), [-200, -200]);
+  p("påslag: satsen er 0 %", r.linjer.map((l) => l.rabattProsent), [0, 0]);
+  p("påslag: 400 kr", r.paslag, 400);
+  p("påslag: prosjekt 2400", r.prosjekt, 2400);
+}
+{
+  // Ein avtalt pris som krev meir enn grensene, blir flagga
+  const r = ctx.rt(tilbod({ fastpris: 500 }));
+  p("over grensa: flagga", r.fastprisOverGrensa, true);
+}
+{
+  // Avtalt pris går framfor kronesummen
+  const r = ctx.rt(tilbod({ fastpris: 1500, rabattKrOverstyring: 100 }));
+  p("avtalt pris går framfor kronesum: 500", r.rabattKr, 500);
+}
+
 console.log(`${ok} testar OK${feil ? ", " + feil + " FEIL" : ", ingen feil"}`);
 process.exit(feil ? 1 : 0);
