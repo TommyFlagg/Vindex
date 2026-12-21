@@ -1701,6 +1701,8 @@ body.tema-mork.verktoyside a { color: var(--accent); }
 .linjer .linjebolk .hint, .linjer .utanforrabatt .hint { display: block; margin: 0.1rem 0 0; }
 .linjer tfoot .utanforrabatt td { padding-top: 1.2rem; }
 .linjer tfoot .utanforrabatt { border-top: 2px solid var(--border); }
+.linjer .hvafelt { width: 100%; min-width: 14rem; }
+.linjer td.artnr { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Rabattcella på ei tilbodslinje.
    Grensa står under feltet, ikkje i ei fotnote: seljaren skal sjå at

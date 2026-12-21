@@ -481,6 +481,7 @@ function vindexBeholdningsliste(varer, poster, val = {}) {
     if (struktur && !val.medStruktur) return;
     const per = vindexSaldoPerLokasjon(poster, v.artnr);
     const kostpris = vindexKostprisNaa(varer, v);
+    const fradrag = vindexHalvFradrag(varer, v, per);
     vindexStader(v, per).forEach((lok) => {
       const saldo = per[lok] || 0;
       if (!lok && !saldo) return;
@@ -491,7 +492,7 @@ function vindexBeholdningsliste(varer, poster, val = {}) {
         lokasjon: lok,
         saldo,
         kostpris,
-        kostverdi: saldo * kostpris,
+        kostverdi: saldo * kostpris - (fradrag[lok] || 0),
         salgsverdi: saldo * (parseFloat(v.veilPris) || 0),
         struktur,
       });
@@ -517,12 +518,13 @@ function vindexStrukturSummer(varer, poster, val = {}) {
     if (!v || v.lagervare === false || !vindexErStrukturvare(v)) return;
     const per = vindexSaldoPerLokasjon(poster, v.artnr);
     const kostpris = vindexKostprisNaa(varer, v);
+    const fradrag = vindexHalvFradrag(varer, v, per);
     Object.entries(per).forEach(([lok, saldo]) => {
       if (!saldo) return;
       if (valde && !valde.has(lok)) return;
       const s = (ut[lok] = ut[lok] || { lokasjon: lok, antall: 0, kostverdi: 0, salgsverdi: 0 });
       s.antall += 1;
-      s.kostverdi += saldo * kostpris;
+      s.kostverdi += saldo * kostpris - (fradrag[lok] || 0);
       s.salgsverdi += saldo * (parseFloat(v.veilPris) || 0);
     });
   });
@@ -1031,6 +1033,40 @@ function vindexKostprisNaa(varer, v) {
 }
 
 /**
+ * Halvfabrikat. Den siste telte halv-mengda held seg til neste telling. Salg trekkjer
+ * helf. først, og halv. berre når helf. er tomt. Med total under null er halv. null, og
+ * det som står att, er helf. (negativ beholdning er lov). Ingen telling gir halv. null,
+ * så då blir alt verdsett til full kostpris.
+ */
+function vindexHalvFordeling(total, sistTeltHalv) {
+  const t = Number(total) || 0;
+  const h = Math.max(0, Math.min(Number(sistTeltHalv) || 0, t));
+  return { halv: h, helf: t - h };
+}
+
+/**
+ * Fradraget i kostverdien for halvfabrikat: halv-mengda gonger kostprisen til den
+ * underartikkelen som er teke ut av kostverdien. Gir fordelinga per lokasjon, i same
+ * forhold som saldoen. Summen blir då den same uansett kva lokasjon halva står på.
+ * Tomt for artiklar som ikkje er halvfabrikat, og når ingen halv er telt.
+ */
+function vindexHalvFradrag(varer, v, per) {
+  const ut = {};
+  if (!v || !v.halvfabrikat || !(v.bestarAv || []).length) return ut;
+  const totalt = Object.values(per || {}).reduce((n, x) => n + (Number(x) || 0), 0);
+  const { halv } = vindexHalvFordeling(totalt, (v.halvTalt || {}).antall);
+  if (!halv || !(totalt > 0)) return ut;
+  const full = vindexKostprisNaa(varer, v);
+  const kostHalv = vindexStrukturKostpris(String(v.artnr), varer,
+    (a) => ((varer || {})[String(a)] || {}).kostpris, [], true).kostpris;
+  const fradrag = halv * (full - kostHalv);
+  Object.entries(per).forEach(([lok, x]) => {
+    if (x) ut[lok] = fradrag * (x / totalt);
+  });
+  return ut;
+}
+
+/**
  * Lagerverdien, gruppert på lokasjon.
  *
  * Same tal som Bravo-rapporten: kostverdi og salgsverdi per lokasjon, og ein
@@ -1054,10 +1090,11 @@ function vindexLagerverdi(varer, poster, val = {}) {
     if (val.gruppe && String(v.gruppe) !== String(val.gruppe)) return;
 
     const perLok = vindexSaldoPerLokasjon(poster, v.artnr);
+    const fradrag = vindexHalvFradrag(varer, v, perLok);
     Object.entries(perLok).forEach(([lok, saldo]) => {
       if (val.lokasjon && lok !== val.lokasjon) return;
       if (!saldo) return;
-      const kost = saldo * vindexKostprisNaa(varer, v);
+      const kost = saldo * vindexKostprisNaa(varer, v) - (fradrag[lok] || 0);
       const salg = saldo * (parseFloat(v.veilPris) || 0);
       const rad = (lokasjonar[lok] = lokasjonar[lok] || { lokasjon: lok, linjer: [], kostverdi: 0, salgsverdi: 0 });
       rad.linjer.push({ artnr: v.artnr, benevning: v.benevning, saldo, kostverdi: kost, salgsverdi: salg });

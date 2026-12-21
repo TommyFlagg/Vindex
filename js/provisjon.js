@@ -120,17 +120,29 @@ function vindexProvisjonssats(gruppeId, rabattProsent, sjolvstendig) {
   if (!g) return null;
 
   const trinn = VINDEX_PROVISJONSTABELL.trinn;
-  const rabatt = rabattProsent || 0;
+  // Under nedste trinn finst ingen sats. Negativ rabatt (påslag, eller ein
+  // feil skriven rabatt) blir klemt opp til nedste trinn, i staden for at
+  // lineæren ekstrapolerer til ein høgare sats.
+  const rabatt = Math.max(trinn[0], Number(rabattProsent) || 0);
   const siste = trinn[trinn.length - 1];
   if (rabatt > siste) return { prosent: 0, trinn: null, overTabellen: true, grense: siste };
 
-  // Rabatten treff sjeldan eit trinn på øret. Vi legg oss på trinnet under —
-  // 17 % gir satsen for 15 %, ikkje for 20 %. Å runde oppover ville lova
-  // seljaren meir enn arket seier.
+  // Satsen er lineær mellom trinna, og trinna er sette i admin per 5 %. Ein
+  // rabatt på 12 % gir ein sats mellom 10 %- og 15 %-trinnet. 12,5 % gir satsen
+  // midt mellom dei. Trinnet er den faktiske rabatten, ikkje steget under.
+  const rad = sjolvstendig ? g.selvstendig : g.ansatt;
   let i = 0;
   for (let n = 0; n < trinn.length; n++) if (trinn[n] <= rabatt) i = n;
-  const rad = sjolvstendig ? g.selvstendig : g.ansatt;
-  return rad[i] === null || rad[i] === undefined ? null : { prosent: rad[i], trinn: trinn[i] };
+  const nedre = rad[i];
+  if (nedre === null || nedre === undefined) return null;
+  const faktisk = Math.round(rabatt * 100) / 100;
+  if (trinn[i] === rabatt || i === trinn.length - 1) return { prosent: nedre, trinn: faktisk };
+  const øvre = rad[i + 1];
+  if (øvre === null || øvre === undefined) return null;
+  if (!(trinn[i + 1] > trinn[i])) return null;
+  const andel = (rabatt - trinn[i]) / (trinn[i + 1] - trinn[i]);
+  const prosent = Math.round((nedre + (øvre - nedre) * andel) * 100) / 100;
+  return { prosent, trinn: faktisk };
 }
 
 /** Er denne seljaren sjølvstendig? Forhandlarar er det; eigne seljarar ikkje. */

@@ -359,7 +359,11 @@ service cloud.firestore {
 
     match /varer/{artnr} {
       allow read: if erSeljar();
-      allow create, update: if erAdmin() && utanInnkjopstal(request.resource.data);
+      allow create: if erAdmin() && utanInnkjopstal(request.resource.data);
+      // Lager og ordrekontor fører halvtellinga, og kan berre endre feltet halvTalt.
+      allow update: if (erAdmin() && utanInnkjopstal(request.resource.data))
+                    || ((erLager() || erOrdrekontor())
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['halvTalt']));
       allow delete: if erAdmin();
     }
 

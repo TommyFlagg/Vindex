@@ -440,6 +440,68 @@ function vindexRegnFrakt(f = {}) {
 const vindexUtanGrenser = (tilbod, val) =>
   !!(val && val.utanGrenser) || !!(tilbod && tilbod.utanGrenser);
 
+/**
+ * Fordel ein kronerabatt over heile tilbodet på linjene.
+ *
+ * Linja vinn når ho er sett: ei linje med eigen rabatt beheld han. Kronene som
+ * er att, blir fordelt på dei andre linjene etter kva kvar linje toler (sum ×
+ * maksimal rabattprosent), slik at stolpeføter framleis får null. Avrundinga
+ * går til linjene som har rom igjen. Det som ikkje får plass innanfor grensene,
+ * blir ikkje gitt.
+ *
+ * Returnerer kor mange kroner som er gitt i alt.
+ */
+function fordelKronerabatt(linjer, kr) {
+  const eigne = linjer.filter((l) => l.eigenRabatt);
+  const andre = linjer.filter((l) => !l.eigenRabatt);
+  const eigneKr = eigne.reduce((n, l) => n + (l.rabattKr || 0), 0);
+  andre.forEach((l) => { l.rabattKr = 0; });
+
+  const igjen = Math.max(0, kr - eigneKr);
+  const kapasitet = andre.map((l) => Math.round((l.sum * l.maksRabatt) / 100));
+  const totalKapasitet = kapasitet.reduce((n, k) => n + k, 0);
+  if (totalKapasitet > 0 && igjen > 0) {
+    let rest = igjen;
+    andre.forEach((l, i) => {
+      const del = Math.min(kapasitet[i], Math.floor((igjen * kapasitet[i]) / totalKapasitet));
+      l.rabattKr = del;
+      rest -= del;
+    });
+    for (let i = 0; i < andre.length && rest > 0; i++) {
+      const tak = Math.min(kapasitet[i] - andre[i].rabattKr, rest);
+      if (tak > 0) {
+        andre[i].rabattKr += tak;
+        rest -= tak;
+      }
+    }
+  }
+  andre.forEach((l) => {
+    l.rabattProsent = l.sum > 0 ? Math.round((l.rabattKr * 10000) / l.sum) / 100 : 0;
+  });
+  return eigneKr + andre.reduce((n, l) => n + l.rabattKr, 0);
+}
+
+/**
+ * Påslag: avtalt pris over veiledende sum.
+ *
+ * Differansen blir fordelt på linjene etter summen deira, som negativ rabatt.
+ * Satsen i rabattmatrisa blir rekna som utan rabatt. Påslaget blir ikkje vist
+ * til kunden, berre til seljar og admin. Returnerer summen som er lagt på, som
+ * eit negativt tal, på same måte som rabattKr.
+ */
+function fordelPaslag(linjer, kr) {
+  const totalt = linjer.reduce((n, l) => n + l.sum, 0);
+  linjer.forEach((l) => { l.rabattKr = 0; l.rabattProsent = 0; });
+  if (totalt <= 0 || kr <= 0) return 0;
+  let igjen = kr;
+  linjer.forEach((l, i) => {
+    const del = i === linjer.length - 1 ? igjen : Math.round((kr * l.sum) / totalt);
+    l.rabattKr = -del;
+    igjen -= del;
+  });
+  return -kr;
+}
+
 function vindexRegnTilbod(tilbod = {}, val = {}) {
   const linjer = (tilbod.linjer || []).map((l) => {
     const antall = parseFloat(l.antall) || 0;
@@ -458,6 +520,9 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
       : frLista.pris;
     return {
       ...l,
+      // Egen tekst på ei følgjelinje erstattar artikkelnamnet i utskrifta. Kode og
+      // artikkel er uendra.
+      navn: l.tekst && String(l.tekst).trim() ? String(l.tekst).trim() : l.navn,
       sum: Math.round(antall * (parseFloat(l.enhetspris) || 0)),
       listepris,
       listesum: Math.round(antall * (listepris == null ? parseFloat(l.enhetspris) || 0 : listepris)),
@@ -508,22 +573,48 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
   const frProsent = linjer.reduce((n, l) => n + l.rabattKr, 0);
 
   // Ein rabatt oppgitt i kroner er eit overstyring, men den same grensa gjeld.
-  const onskaKr = tilbod.rabattKr === "" || tilbod.rabattKr === null || tilbod.rabattKr === undefined
+  // Kronesummen seljaren har skrive inn. Tilbod som er lagra før dette feltet
+  // fanst, har berre rabattKr, og då er det summen som blei gitt.
+  const kronerVerdi = tilbod.rabattKrOverstyring !== undefined
+    ? tilbod.rabattKrOverstyring
+    : tilbod.rabattKr;
+  const onskaKr = kronerVerdi === "" || kronerVerdi === null || kronerVerdi === undefined
     ? null
-    : parseFloat(tilbod.rabattKr);
-  const harKronerabatt = onskaKr !== null && !isNaN(onskaKr) && onskaKr > 0;
-  const onska = harKronerabatt ? Math.round(onskaKr) : frProsent;
-  const rabattKr = Math.min(onska, maksRabattKr);
-  const rabattAvkorta = onska > rabattKr;
-  const avkortaLinjer = linjer.filter((l) => l.navn && l.rabattAvkorta).length;
-  const rabattProsent = onskaProsent;
-  const etterRabatt = Math.max(0, linjesum - rabattKr);
-
+    : parseFloat(kronerVerdi);
+  const harKronerabatt = onskaKr !== null && !isNaN(onskaKr) && Math.round(onskaKr) > 0;
   const fastprisRaa = tilbod.fastpris === "" || tilbod.fastpris === null || tilbod.fastpris === undefined
     ? null
     : parseFloat(tilbod.fastpris);
   const harFastpris = fastprisRaa !== null && !isNaN(fastprisRaa) && fastprisRaa > 0;
   const fastpris = fastprisRaa;
+  // Avtalt pris er ein total. Differansen mot veiledende sum er rabatten, eller
+  // påslaget, og den styrer fordelinga. Ein kronesum i tilbodet blir då ikkje
+  // brukt i tillegg.
+  const fastprisRabatt = harFastpris ? linjesum - Math.round(fastpris) : 0;
+
+  // Ei kronesum som er lik det prosentane gir, er ingen overstyring. Det er
+  // tilbodet som er lagra sidan sist, og då skal fordelinga ikkje endrast.
+  const kronerOverstyring = !harFastpris && harKronerabatt && Math.round(onskaKr) !== frProsent;
+  const onska = harFastpris
+    ? Math.max(0, fastprisRabatt)
+    : kronerOverstyring ? Math.round(onskaKr) : frProsent;
+  // Kronerabatten over heile tilbodet må stå på linjene, slik at summen av
+  // linjene er det kunden får. Provisjonen går på netto per linje.
+  const rabattKr = harFastpris
+    ? (fastprisRabatt >= 0
+        ? fordelKronerabatt(linjer, Math.min(fastprisRabatt, maksRabattKr))
+        : fordelPaslag(linjer, -fastprisRabatt))
+    : kronerOverstyring
+      ? fordelKronerabatt(linjer, Math.min(onska, maksRabattKr))
+      : Math.min(onska, maksRabattKr);
+  // Ved avtalt pris står grensa i fastprisOverGrensa, så vi flaggar ikkje to gonger.
+  const rabattAvkorta = !harFastpris && onska > rabattKr;
+  // Linjene med eigen rabatt kan gi meir enn kronesummen seljaren skreiv. Då
+  // må talet på skjermen forklarast, ellers ser det ut som ein feil.
+  const rabattMeirEnnKr = kronerOverstyring && rabattKr > onska;
+  const avkortaLinjer = linjer.filter((l) => l.navn && l.rabattAvkorta).length;
+  const rabattProsent = onskaProsent;
+  const etterRabatt = Math.max(0, linjesum - rabattKr);
 
   // Prosjektprisen: det delelista eller fastprisen kjem til.
   const prosjekt = harFastpris ? Math.round(fastpris) : etterRabatt;
@@ -534,9 +625,8 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
   const montering = vindexRegnMontering(tilbod.montering);
   const frakt = vindexRegnFrakt(tilbod.frakt);
 
-  // Fastprisen kan gå under grensene utan at nokon merkar det, så vi reknar ut
-  // kva den faktisk utgjer i rabatt og seier frå om den er for djup.
-  const fastprisRabatt = harFastpris ? linjesum - Math.round(fastpris) : 0;
+  // Fastprisen kan gå under grensene utan at nokon merkar det, og utan at heile
+  // differansen får plass på linjene. Då seier vi frå.
 
   return {
     linjer,
@@ -561,16 +651,22 @@ function vindexRegnTilbod(tilbod = {}, val = {}) {
     // noko blei avkorta undervegs.
     maksRabattKr,
     rabattAvkorta,
+    rabattMeirEnnKr,
+    rabattKrOnska: onska,
     avkortaLinjer,
     // Er grensene fråvekne, og kor mange linjer ligg over si eigen grense?
     utanGrenser: vindexUtanGrenser(tilbod, val),
     overGrense: linjer.filter((l) => l.navn && l.rabattProsent > l.normalGrense).length,
     fastprisRabatt,
-    fastprisOverGrensa: harFastpris && fastprisRabatt > maksRabattKr,
+    fastprisOverGrensa: harFastpris && (fastprisRabatt > maksRabattKr || fastprisRabatt > rabattKr),
+    // Påslag: avtalt pris over veiledende sum. Viser til seljar, ikkje til kunden.
+    paslag: harFastpris && fastprisRabatt < 0 ? -fastprisRabatt : 0,
     sum: prosjekt + montering.sum + frakt.sum,
     // Skal kunden sjå kva kvar linje kostar, eller berre totalen? Somme tilbod
     // er lettast å seie ja til når dei er eitt tal.
     visLinjeprisar: tilbod.visLinjeprisar !== false,
+    // Skal kunden sjå rabatten? Standard ja. Av: berre det endelege beløpet.
+    visRabatt: tilbod.visRabatt !== false,
     // Eit tilbod utan linjer, utan fastpris og utan montering er ikkje eit tilbod.
     gyldig: linjer.some((l) => l.navn && l.sum > 0) || harFastpris || montering.oppgitt,
   };
